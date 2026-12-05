@@ -34,14 +34,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
 
       - name: Preflight
         id: preflight
         uses: brpjerry/workflows/actions/preflight@087c3641dcdb1bdb30f7f7c556433b45c75442eb
         with:
-          tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          tag: ${{ inputs.tag || github.ref_name }}
           manifest-path: package.json
           extra-version-files: |
             tauri-conf:src-tauri/tauri.conf.json
@@ -148,5 +148,5 @@ jobs:
           files-dir: dist
           notes-file: ${{ needs.preflight.outputs.notes-file }}
           prerelease: ${{ needs.preflight.outputs.prerelease }}
-          draft-only: 'true'
+          draft-only: "true"
           github-token: ${{ secrets.GITHUB_TOKEN }}
