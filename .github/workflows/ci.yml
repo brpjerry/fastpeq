@@ -19,7 +19,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ inputs.ref || github.ref }}
+  # Deduplicate concurrent PR runs only; non-PR runs use run_id so concurrent
+  # main pushes never cancel each other.
+  group: ci-${{ inputs.ref || github.ref }}-${{ github.head_ref && 'pr' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -55,6 +57,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Failed to download preflight.py" }
           python $script --check-sync
           if ($LASTEXITCODE -ne 0) { throw "Version sync check failed" }
+          $pkg = Get-Content -Raw package.json | ConvertFrom-Json -AsHashtable
+          $lock = Get-Content -Raw package-lock.json | ConvertFrom-Json -AsHashtable
+          $ver = $pkg['version']
+          $rootPkgVer = if ($lock['packages'] -and $lock['packages'].ContainsKey('')) {
+            $lock['packages']['']['version']
+          } else {
+            $null
+          }
+          if ($lock['version'] -cne $ver -or $rootPkgVer -cne $ver) {
+            throw "package-lock.json version ($($lock['version']) / $rootPkgVer) does not match package.json ($ver)"
+          }
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7

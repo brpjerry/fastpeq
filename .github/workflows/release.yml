@@ -24,17 +24,13 @@ jobs:
     outputs:
       tag: ${{ steps.preflight.outputs.tag }}
       commit: ${{ steps.preflight.outputs.commit }}
-      version: ${{ steps.preflight.outputs.version }}
-      pkgver: ${{ steps.preflight.outputs.pkgver }}
-      pkgrel: ${{ steps.preflight.outputs.pkgrel }}
-      arch-only: ${{ steps.preflight.outputs.arch-only }}
       prerelease: ${{ steps.preflight.outputs.prerelease }}
       notes-file: ${{ steps.preflight.outputs.notes-file }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
           persist-credentials: false
 
       - name: Preflight
@@ -91,23 +87,21 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build frontend
-        run: npm run build
-
       - name: Build Tauri installers
         run: npx tauri build
 
       - name: Stage installers
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
+          if (Test-Path release-windows) { Remove-Item -Recurse -Force release-windows }
+          New-Item -ItemType Directory release-windows | Out-Null
           $nsis = Get-ChildItem -Path target/release/bundle/nsis -Filter "*.exe" -File
           $msi = Get-ChildItem -Path target/release/bundle/msi -Filter "*.msi" -File
           if (-not $nsis) { throw "No NSIS installer (.exe) found" }
           if (-not $msi) { throw "No WiX installer (.msi) found" }
-          Copy-Item -Path $nsis.FullName -Destination dist/
-          Copy-Item -Path $msi.FullName -Destination dist/
-          Get-ChildItem dist
+          Copy-Item -Path $nsis.FullName -Destination release-windows/
+          Copy-Item -Path $msi.FullName -Destination release-windows/
+          Get-ChildItem release-windows
 
       - name: Upload installers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -115,7 +109,7 @@ jobs:
           name: release-windows
           if-no-files-found: error
           retention-days: 14
-          path: dist/*
+          path: release-windows/
 
   publish:
     needs: [preflight, package]
@@ -137,7 +131,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-windows
-          path: dist
+          path: release-windows
 
       - name: Stage verified draft release
         uses: brpjerry/workflows/actions/publish-release@087c3641dcdb1bdb30f7f7c556433b45c75442eb
@@ -145,7 +139,7 @@ jobs:
           tag: ${{ needs.preflight.outputs.tag }}
           commit: ${{ needs.preflight.outputs.commit }}
           title: fastpeq ${{ needs.preflight.outputs.tag }}
-          files-dir: dist
+          files-dir: release-windows
           notes-file: ${{ needs.preflight.outputs.notes-file }}
           prerelease: ${{ needs.preflight.outputs.prerelease }}
           draft-only: "true"
