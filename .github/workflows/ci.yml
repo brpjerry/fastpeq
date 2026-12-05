@@ -7,27 +7,68 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref or commit SHA to build and test.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ inputs.ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Check version sync
+        shell: pwsh
+        env:
+          INPUT_MANIFEST_PATH: package.json
+          INPUT_EXTRA_VERSION_FILES: |
+            tauri-conf:src-tauri/tauri.conf.json
+            cargo-package:src-tauri/Cargo.toml
+            cargo-package:crates/fastpeq-core/Cargo.toml
+            cargo-package:crates/fastpeq-hw/Cargo.toml
+        run: |
+          $script = Join-Path $env:RUNNER_TEMP "preflight.py"
+          curl.exe -fsSL --retry 3 --retry-delay 2 `
+            "https://raw.githubusercontent.com/brpjerry/workflows/087c3641dcdb1bdb30f7f7c556433b45c75442eb/scripts/preflight.py" `
+            -o $script
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download preflight.py" }
+          python $script --check-sync
+          if ($LASTEXITCODE -ne 0) { throw "Version sync check failed" }
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy, rustfmt
 
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ". -> target"
 
@@ -50,7 +91,7 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Clippy (warnings as errors)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Rust tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
