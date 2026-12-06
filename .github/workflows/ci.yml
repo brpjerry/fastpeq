@@ -41,7 +41,7 @@ jobs:
           python-version: "3.12"
 
       - name: Check version sync
-        uses: brpjerry/workflows/actions/preflight@b0e216e847ffbee3e994bab7638e86550e9c9b41
+        uses: brpjerry/workflows/actions/preflight@6988ee9056ebf0b152e20ad6b1327476c2768080
         with:
           check-sync: "true"
           manifest-path: package.json
