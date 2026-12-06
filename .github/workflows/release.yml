@@ -100,6 +100,7 @@ jobs:
 
   publish:
     needs: [preflight, package]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.package.result == 'success' }}
     permissions:
       contents: write
     uses: brpjerry/workflows/.github/workflows/release-publish.yml@b0e216e847ffbee3e994bab7638e86550e9c9b41
