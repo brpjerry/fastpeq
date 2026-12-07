@@ -7,27 +7,78 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref or commit SHA to build and test.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  # Deduplicate concurrent PR runs only; non-PR runs use run_id so concurrent
+  # main pushes never cancel each other.
+  group: ci-${{ inputs.ref || github.ref }}-${{ github.head_ref && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Check version sync
+        uses: brpjerry/workflows/actions/preflight@6988ee9056ebf0b152e20ad6b1327476c2768080
+        with:
+          check-sync: "true"
+          manifest-path: package.json
+          extra-version-files: |
+            tauri-conf:src-tauri/tauri.conf.json
+            cargo-package:src-tauri/Cargo.toml
+            cargo-package:crates/fastpeq-core/Cargo.toml
+            cargo-package:crates/fastpeq-hw/Cargo.toml
+
+      - name: Check package-lock.json version
+        shell: pwsh
+        run: |
+          $pkg = Get-Content -Raw package.json | ConvertFrom-Json -AsHashtable
+          $lock = Get-Content -Raw package-lock.json | ConvertFrom-Json -AsHashtable
+          $ver = $pkg['version']
+          $rootPkgVer = if ($lock['packages'] -and $lock['packages'].ContainsKey('')) {
+            $lock['packages']['']['version']
+          } else {
+            $null
+          }
+          if ($lock['version'] -cne $ver -or $rootPkgVer -cne $ver) {
+            throw "package-lock.json version ($($lock['version']) / $rootPkgVer) does not match package.json ($ver)"
+          }
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy, rustfmt
 
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ". -> target"
 
@@ -50,7 +101,7 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Clippy (warnings as errors)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Rust tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
