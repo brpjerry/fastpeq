@@ -106,20 +106,35 @@ build in `dist/`, and none of these packages ends up in it. Their Dependabot
 alerts are dismissed as tolerable risk. Revisit an entry when
 `npm ls minimatch glob deepmerge` no longer shows the affected version.
 
-- **`minimatch` < 11.0.1**: a crafted glob pattern can blow up preprocessing
-  time ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)).
+- **`minimatch` ≤ 11.0.7** (10.2.6 here): a crafted glob pattern can blow up
+  preprocessing time ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)),
+  and `minimatch.escape()` can return a pattern that matches more or less
+  than the literal input
+  ([GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)).
   It comes in through the E2E stack: `mocha` and the `glob` 13 it depends on
   (from `@wdio/mocha-framework`), and `readdir-glob` (from `webdriverio` →
   `archiver`). The only patterns any of them see are our own:
   the `specs` glob in `e2e/wdio.conf.js`. webdriverio uses archiver only to zip
-  browser extensions with `append()`, so readdir-glob never runs. Don't add an
-  `overrides` entry to force minimatch 11. glob 13's entry point is a bundle
-  with its own copy of minimatch inlined, so an override would hide the alert
-  but leave the code in place. mocha and readdir-glob also both declare `^10`.
-- **`glob` 9.0.0–14.0.1**: an aborted walk keeps reading directories
-  ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)).
-  It comes in through the same E2E path. It only matters when a caller limits
-  an untrusted walk with an `AbortSignal`, and nothing here passes one.
+  browser extensions with `append()`, so readdir-glob never runs. mocha calls
+  `minimatch()` directly and never `escape()`. The only caller of `escape()` is
+  glob 13's `ignore` handling, which nothing here uses (see the `glob` entry).
+  Don't add an `overrides` entry to force minimatch 11. glob 13's entry point
+  is a bundle with its own copy of minimatch inlined, so an override would hide
+  the alert but leave the code in place. mocha and readdir-glob also both
+  declare `^10`.
+- **`glob` ≤ 14.0.5** (13.0.6 here): an aborted walk keeps reading directories
+  ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)),
+  `ignore` patterns skip the brace-expansion limit that normal patterns get
+  ([GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c)),
+  and an absolute `ignore` pattern is silently dropped when `root`/`cwd`
+  contains braces
+  ([GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)).
+  It comes in through `mocha` (from `@wdio/mocha-framework`), whose CLI file
+  lookup calls `glob.sync()` with no `ignore` option and no `AbortSignal`.
+  wdio hands mocha the spec files with `mocha.addFile()`, so that lookup does
+  not even run. mocha 12.0.3 is the latest release and declares `glob` `^13`,
+  and the fixes are only in 14.0.6. The `glob` 14 that `@wdio/config` uses is
+  already patched.
 - **`deepmerge` ≤ 4.3.1**: a crafted source object can poison the merged
   result's prototype
   ([GHSA-gcqx-w48m-w2h4](https://github.com/advisories/GHSA-gcqx-w48m-w2h4)).
