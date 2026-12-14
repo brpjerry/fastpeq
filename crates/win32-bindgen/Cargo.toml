@@ -14,4 +14,4 @@ publish = false
 # Keep `windows-bindgen` on the same version as `windows-core` in
 # src-tauri/Cargo.toml (Dependabot's `windows-rs` group bumps them together).
 [dev-dependencies]
-windows-bindgen = "0.100"
+windows-bindgen = "0.103"
