@@ -318,3 +318,12 @@ fn sectioned_configs_round_trip_verbatim() {
         assert_eq!(parse(&serialize(&config)), config);
     }
 }
+
+/// A Windows editor may start the file with a byte order mark. Counted as a
+/// command, it would turn the only `Device:` line into a second section.
+// Bugs caught: 0, False positives: 0
+#[test]
+fn a_byte_order_mark_is_not_part_of_the_first_line() {
+    let text = "# notes\nDevice: Speakers\nChannel: L\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1";
+    assert_eq!(parse(&format!("\u{feff}{text}")), parse(text));
+}

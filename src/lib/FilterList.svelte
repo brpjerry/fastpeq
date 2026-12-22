@@ -60,6 +60,7 @@
     if (e === "hw") return "No filters on the hardware device in this list.";
     if (v === "left") return "No left-only filters yet.";
     if (v === "right") return "No right-only filters yet.";
+    if (readOnly) return "No filters for both channels.";
     return "No filters yet — add a band to start shaping the curve.";
   }
 </script>

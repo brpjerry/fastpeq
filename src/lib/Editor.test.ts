@@ -394,6 +394,8 @@ describe("Editor", () => {
         expect(container.querySelector(control)!.closest("[inert]"), control).toBeTruthy();
       for (const button of container.querySelectorAll<HTMLButtonElement>(".band-actions > button"))
         expect(button.disabled, button.textContent!).toBe(true);
+      // The file is applied as it is, so its missing preamp must show as clipping.
+      expect(container.querySelector(".clip")).toBeTruthy();
       // Looking at the other channels and scrolling the list still work.
       for (const control of [".view-seg button", ".bands"])
         expect(container.querySelector(control)!.closest("[inert]"), control).toBeNull();
@@ -409,6 +411,20 @@ describe("Editor", () => {
     } finally {
       setAutoPreamp(false);
     }
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("drops an edit still waiting to go live when another preset loads", async () => {
+    const { container, rerender } = renderEditor(cfg(-10, [[1000, 0, 1]]));
+    await waitFor(() => expect(bandCount(container)).toBe(1));
+    vi.mocked(api.applyLive).mockClear();
+    const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
+    await fireEvent.input(gain, { target: { value: "5" } }); // goes live at once
+    await fireEvent.input(gain, { target: { value: "6" } }); // waits for the throttle
+
+    await rerender({ name: "Another" });
+    await new Promise((r) => setTimeout(r, 120)); // past the live-apply throttle
+    expect(api.applyLive).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a slope shelf's slope, with no Q beside it, when an edit goes live", async () => {

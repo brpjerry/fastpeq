@@ -74,7 +74,9 @@ no restart, no process churn.
 
 > Windows 10/11, x64. fastpeq edits only the `Preamp:`/`Filter:` lines it manages and preserves
 > everything else in your config verbatim. A preset with separate parts for different devices or
-> conditions (several `Device:` lines, `Stage:`, `If:`) can be applied but not edited.
+> conditions (several `Device:` lines, `Stage:`, `If:`) can be applied but not edited. Use it with
+> **APO Only** and flat tone controls: hardware offload ignores the conditions, and the tone
+> controls only reach the last part.
 
 ## Building from source
 

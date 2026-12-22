@@ -18,6 +18,7 @@ use super::serialize::channel_directive;
 
 /// Parse a full APO configuration (or preset file) from text.
 pub fn parse(input: &str) -> Config {
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input); // byte order mark
     let mut lines = Vec::new();
     let mut channel = Channel::Both;
     let mut raw_channel = Channel::Both; // what the raw lines so far say

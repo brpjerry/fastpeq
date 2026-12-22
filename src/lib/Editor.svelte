@@ -176,8 +176,9 @@
   // running (both sides audition on their anti-clip preamp — unless the user
   // opted out via the switch). None of the forced states overwrite the user's
   // stored preference — they just override the effective behavior while active.
+  // A read-only preset is applied as its file has it, so the toggle does nothing.
   const effectiveAuto = $derived(
-    matchArmed ? forceAutoPreamp || !matchOff : forceAutoPreamp || autoPreamp,
+    forceAutoPreamp || (!readOnly && (matchArmed ? !matchOff : autoPreamp)),
   );
 
   // Auto-preamp value for a band set: the lowest (≤ 0) master preamp that keeps the
@@ -455,6 +456,7 @@
   });
 
   async function load(presetName: string) {
+    applyThrottle.cancel(); // an edit of the outgoing preset must not land on this one
     err = "";
     loading = true;
     dirty = false;
@@ -1161,7 +1163,8 @@
   {#if readOnly}
     <div class="err">
       This preset is read-only here: it has separate parts for different devices or conditions,
-      which fastpeq can't edit. You can still apply it. To change it, edit its file.
+      which fastpeq can't edit. The graph adds all parts together. You can still apply it. To
+      change it, edit its file.
     </div>
   {/if}
 {/snippet}
