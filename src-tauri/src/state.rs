@@ -196,9 +196,9 @@ fn test_data_dir() -> Option<PathBuf> {
 /// at startup and whenever the presets directory changes.
 fn build_inner(data_dir: &Path, presets_dir: PathBuf) -> Inner {
     let backup_path = data_dir.join("config.backup.txt");
-    // In E2E mode, skip the registry and treat the test data dir as the APO
-    // config dir; otherwise detect the real install.
-    let detected = if test_data_dir().is_some() {
+    // In E2E mode and in unit tests, skip the registry and treat the data dir as
+    // the APO config dir; otherwise detect the real install.
+    let detected = if cfg!(test) || test_data_dir().is_some() {
         Ok(env::ApoInstall {
             config_path: data_dir.to_path_buf(),
         })
@@ -375,9 +375,6 @@ impl AppState {
             _ => {}
         }
 
-        // The full (un-split) EQ to re-apply to whichever stage(s) now apply.
-        let full = self.full_eq();
-
         // Clear and stop the outgoing session (if any) so a device we're leaving
         // doesn't keep applying EQ.
         let prev = self.hardware.lock().unwrap().take();
@@ -394,14 +391,7 @@ impl AppState {
                     // settle, so a status read right after this reconcile sees a
                     // connected session instead of the brief open race.
                     session.wait_ready(std::time::Duration::from_secs(3));
-                    *self.hardware.lock().unwrap() = Some(session);
-                    // Push the current EQ to the new device (RAM only — following the
-                    // output shouldn't wear the device's flash) and write the remainder.
-                    if let Some(full) = &full
-                        && self.offload_apply(full, None, false, None).unwrap_or(false)
-                    {
-                        self.inner.lock().unwrap().last_full = Some(full.clone());
-                    }
+                    self.engage_device(session);
                 }
                 Err(_) => {
                     // The device vanished (or HID glitched) between detection and
@@ -410,16 +400,44 @@ impl AppState {
                     *self.last_sync.lock().unwrap() = None;
                 }
             },
-            None => {
-                // No longer offloading: put the full EQ back into software.
-                if let Some(full) = &full {
-                    let tone = self.tone_cache();
-                    let _ = self.manager().apply_config(full, &tone);
-                }
-                self.inner.lock().unwrap().last_full = None;
-            }
+            None => self.leave_device(),
         }
         self.invalidate_active();
+    }
+
+    /// Start offloading to the device `session` has open, with the current EQ.
+    fn engage_device(&self, session: HardwareSession) {
+        let full = self.full_eq();
+        *self.hardware.lock().unwrap() = Some(session);
+        if self.is_bypassed() {
+            // The device may hold an EQ of its own. Ours waits in `restore`.
+            self.clear_hardware_eq();
+            return;
+        }
+        // RAM only — following the output shouldn't wear the device's flash.
+        if let Some(full) = full
+            && self
+                .offload_apply(&full, None, false, None)
+                .unwrap_or(false)
+        {
+            self.inner.lock().unwrap().last_full = Some(full);
+        }
+    }
+
+    /// No longer offloading: put the full EQ back into software.
+    fn leave_device(&self) {
+        let manager = self.manager();
+        let (bypassed, restore) = {
+            let inner = self.inner.lock().unwrap();
+            (inner.bypassed, inner.restore.clone())
+        };
+        if bypassed {
+            // Only its preamp: software takes over the headroom, not the filters.
+            let _ = restore.map(|full| manager.bypass_config(&full));
+        } else if let Some(full) = self.full_eq() {
+            let _ = manager.apply_config(&full, &self.tone_cache());
+        }
+        self.inner.lock().unwrap().last_full = None;
     }
 
     /// Re-run the APO endpoint check against the current default output and cache
@@ -500,7 +518,15 @@ impl AppState {
         settings.presets_dir = dir.as_ref().map(|d| d.to_string_lossy().into_owned());
         save_settings(&self.data_dir, &settings).map_err(|e| e.to_string())?;
         let dir = dir.unwrap_or_else(|| self.default_presets_dir());
-        *self.inner.lock().unwrap() = build_inner(&self.data_dir, dir);
+        let mut inner = self.inner.lock().unwrap();
+        // A new folder doesn't change what is playing (or bypassed), so what we
+        // know about that carries over.
+        *inner = Inner {
+            bypassed: inner.bypassed,
+            restore: inner.restore.take(),
+            last_full: inner.last_full.take(),
+            ..build_inner(&self.data_dir, dir)
+        };
         Ok(())
     }
 
@@ -635,15 +661,17 @@ impl AppState {
         if bypassed {
             // Un-bypass: re-apply the exact base that was live before bypassing,
             // restoring both the software and (if offloaded) the hardware bands.
-            if let Some(base) = &restore
-                && (!offloaded || !self.offload_apply(base, None, true, None)?)
-            {
+            let base = restore.unwrap_or_default();
+            let offloaded = offloaded && self.offload_apply(&base, None, true, None)?;
+            if !offloaded {
                 let tone = self.tone_cache();
                 manager
-                    .apply_config(base, &tone)
+                    .apply_config(&base, &tone)
                     .map_err(|e| e.to_string())?;
             }
             let mut inner = self.inner.lock().unwrap();
+            // The output may have moved to or off a device since bypass began.
+            inner.last_full = offloaded.then_some(base);
             inner.bypassed = false;
             inner.restore = None;
             inner.active = Active::Unknown; // the restored config may or may not match a preset
@@ -651,16 +679,20 @@ impl AppState {
             // Capture the full base EQ (tone stripped) so un-bypass restores it
             // exactly — including unsaved edits — then drop the filters from both
             // the software config and (if offloaded) the device.
+            let live = manager.base_config().map_err(|e| e.to_string())?;
             let full = if offloaded {
-                let captured = self.inner.lock().unwrap().last_full.clone();
-                self.clear_hardware_eq(); // flatten the device's bands
-                manager.bypass().map_err(|e| e.to_string())?; // drop software filters
-                captured.unwrap_or_else(|| manager.base_config().unwrap_or_default())
+                // `live` is only the software remainder, but it has the stamp,
+                // which a live edit's full EQ lacks.
+                let full = self.full_eq().unwrap_or_default();
+                match provenance::name(&live) {
+                    Some(name) => provenance::set(&full, &name),
+                    None => full,
+                }
             } else {
-                let base = manager.base_config().map_err(|e| e.to_string())?;
-                manager.bypass().map_err(|e| e.to_string())?;
-                base
+                live
             };
+            self.clear_hardware_eq(); // flatten the device's bands, if there is one
+            manager.bypass().map_err(|e| e.to_string())?; // drop software filters
             let mut inner = self.inner.lock().unwrap();
             inner.bypassed = true;
             inner.restore = Some(full);
@@ -760,12 +792,20 @@ impl AppState {
     /// (with the one-time backup) WITHOUT touching any preset file. Saving the
     /// preset is a separate, explicit action. No tray refresh — it's called
     /// rapidly while dragging, so the tone is taken from the cache (no sidecar read).
+    ///
+    /// An edit ends a bypass. `reassert` marks a write that isn't one: the editor
+    /// bringing the live config up to date with a derived value (Auto Preamp, the
+    /// offload split). While bypassed there is nothing to bring up to date.
     pub fn apply_config(
         &self,
         config: &Config,
         device_pregain: Option<f64>,
         commit: bool,
+        reassert: bool,
     ) -> Result<(), String> {
+        if reassert && self.is_bypassed() {
+            return Ok(());
+        }
         // `commit` flashes the device (persist). Used by the editor to latch a live
         // edit on a commit-to-apply device (the DHA15), debounced so a drag isn't a
         // flash per frame; ordinary live writes pass `false`.
@@ -781,6 +821,7 @@ impl AppState {
             inner.last_full = Some(config.clone());
         }
         inner.bypassed = false; // a live edit writes real filters
+        inner.restore = None;
         inner.active = Active::Unknown; // unsaved edits may match no preset
         Ok(())
     }
@@ -841,7 +882,8 @@ impl AppState {
     /// Opening/closing the device session needs HID enumeration (~1 s), so that's
     /// left to the background reconciler (off the UI thread) — we just invalidate its
     /// cache. A change *between* offloading modes only re-splits, which is cheap, so
-    /// we do it inline for an immediate result.
+    /// we do it inline for an immediate result — or leave it to the end of a bypass,
+    /// which splits with the mode of that moment.
     pub fn set_offload_mode(&self, mode: OffloadMode) -> Result<(), String> {
         // Persist first: if the settings write fails, the in-memory mode stays
         // untouched, so the UI never shows a mode that won't survive a restart.
@@ -852,7 +894,7 @@ impl AppState {
 
         // Force the background reconciler to re-evaluate on/off + device next tick.
         *self.last_sync.lock().unwrap() = None;
-        if self.hardware_active() {
+        if self.hardware_active() && !self.is_bypassed() {
             // Re-split the current EQ with the new mode (no HID enumeration).
             let cached = self.inner.lock().unwrap().last_full.clone();
             let full = match cached {
@@ -1089,10 +1131,13 @@ impl AppState {
     /// laid into the live config — `config.txt` stays flat (the UI disables the
     /// knobs; this guard keeps a stray call, e.g. a hotkey racing a mode change,
     /// from breaking the pass-through invariant). The values take effect again
-    /// when the mode or the active output changes.
+    /// when the mode or the active output changes. Likewise while bypassed: they
+    /// take effect when bypass ends.
     pub fn set_tone(&self, tone: &Tone) -> Result<(), String> {
         let manager = self.manager();
-        if self.hardware_active() && self.offload_mode() == OffloadMode::HardwareOnly {
+        let hardware_only =
+            self.hardware_active() && self.offload_mode() == OffloadMode::HardwareOnly;
+        if self.is_bypassed() || hardware_only {
             manager.save_tone(tone).map_err(|e| e.to_string())?;
         } else {
             manager.set_tone(tone).map_err(|e| e.to_string())?;
@@ -1170,6 +1215,268 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastpeq_core::{Filter, HwBand, Line};
+
+    // --- Bypass ---------------------------------------------------------------
+
+    /// A throwaway data dir under the OS temp dir, removed on drop.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "fastpeq-state-{tag}-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The app's state over `dir`, which stands in for both the data dir and
+    /// Equalizer APO's config dir. No device, offload set to `mode`.
+    fn app(dir: &TempDir, mode: OffloadMode) -> AppState {
+        AppState {
+            data_dir: dir.0.clone(),
+            inner: Mutex::new(build_inner(&dir.0, dir.0.join("presets"))),
+            hardware: Mutex::new(None),
+            offload_mode: Mutex::new(mode),
+            last_sync: Mutex::new(None),
+            apo_output: Mutex::new((ApoOutputState::Unknown, None)),
+            sync_guard: Mutex::new(()),
+            initial_synced: AtomicBool::new(false),
+        }
+    }
+
+    /// Everything a [`FakeDevice`] was told to run, oldest first.
+    type Pushes = std::sync::Arc<Mutex<Vec<Vec<HwBand>>>>;
+
+    /// An EQ device that takes every push. It starts out with an EQ of its own,
+    /// as one does that was flashed in an earlier session.
+    struct FakeDevice(Pushes);
+
+    impl hardware::HardwareEq for FakeDevice {
+        fn push(&mut self, bands: &[HwBand], _: f64, _: bool) -> Result<(), String> {
+            self.0.lock().unwrap().push(bands.to_vec());
+            Ok(())
+        }
+        fn pull(&mut self) -> Result<Vec<HwBand>, String> {
+            Ok(self.0.lock().unwrap().last().cloned().unwrap_or_default())
+        }
+        fn version(&mut self) -> Result<String, String> {
+            Ok("fake".into())
+        }
+    }
+
+    /// A session on a [`FakeDevice`] with room for two bands.
+    fn device() -> (HardwareSession, Pushes) {
+        let pushes: Pushes = std::sync::Arc::new(Mutex::new(vec![vec![HwBand {
+            kind: fastpeq_core::HwFilterType::Peak,
+            freq: 60.0,
+            gain: 9.0,
+            q: 1.0,
+        }]]));
+        let descriptor = DetectedDevice {
+            id: "fake".into(),
+            name: "Fake DAC".into(),
+            manufacturer: String::new(),
+            model: "Fake DAC".into(),
+            max_filters: 2,
+            user_pregain: true,
+            commit_to_apply: false,
+            commit_delay_ms: 0,
+        };
+        let profile = fastpeq_core::HardwareProfile {
+            max_filters: 2,
+            sample_rate: 96_000.0,
+            gain_range: (-12.0, 12.0),
+            q_range: (0.1, 10.0),
+            freq_range: (20.0, 20_000.0),
+            supports_low_shelf: true,
+            supports_high_shelf: true,
+            user_pregain: true,
+            commit_to_apply: false,
+            commit_delay_ms: 0,
+        };
+        let held = pushes.clone();
+        let session = HardwareSession::start_with(descriptor, profile, move |_| {
+            Ok(Box::new(FakeDevice(held)))
+        });
+        (session, pushes)
+    }
+
+    /// The bands on the device once every push so far has landed. Ends the session.
+    fn device_bands(state: &AppState, pushes: &Pushes) -> Vec<HwBand> {
+        if let Some(session) = state.hardware.lock().unwrap().take() {
+            session.stop();
+        }
+        pushes.lock().unwrap().last().cloned().unwrap()
+    }
+
+    /// A preamp and `gains.len()` peaks — an EQ no preset file holds.
+    fn unsaved_eq(gains: &[f64]) -> Config {
+        let mut lines = vec![Line::Preamp {
+            gain: -6.0,
+            channel: fastpeq_core::Channel::Both,
+        }];
+        lines.extend(
+            gains
+                .iter()
+                .enumerate()
+                .map(|(i, &gain)| Line::Filter(Filter::peak(100.0 * (i + 1) as f64, gain, 1.0))),
+        );
+        Config { lines }
+    }
+
+    fn live_filters(state: &AppState) -> usize {
+        state.manager().current_config().unwrap().filters().count()
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn bypass_holds_while_leaving_an_offload_device() {
+        let dir = TempDir::new("leave");
+        let state = app(&dir, OffloadMode::FirstX);
+        let (session, _) = device();
+        state.engage_device(session);
+        let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
+        state.apply_config(&eq, None, false, false).unwrap();
+        state.toggle_bypass().unwrap();
+
+        // Offload is off now, so the session closes and software takes over.
+        *state.offload_mode.lock().unwrap() = OffloadMode::ApoOnly;
+        state.sync_offload();
+        assert!(!state.hardware_active());
+        assert!(state.is_bypassed());
+        assert_eq!(live_filters(&state), 0);
+
+        state.toggle_bypass().unwrap();
+        assert_eq!(state.manager().base_config().unwrap(), eq);
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn bypass_holds_while_switching_to_an_offload_device() {
+        let dir = TempDir::new("engage");
+        let state = app(&dir, OffloadMode::FirstX);
+        let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
+        state.apply_config(&eq, None, false, false).unwrap();
+        state.toggle_bypass().unwrap();
+
+        let (session, pushes) = device();
+        state.engage_device(session);
+        assert!(state.is_bypassed());
+        assert_eq!(live_filters(&state), 0);
+
+        // Ending bypass splits the EQ over both, and remembers the whole of it.
+        state.toggle_bypass().unwrap();
+        assert_eq!(live_filters(&state), 1);
+        assert_eq!(state.full_eq(), Some(eq));
+
+        state.toggle_bypass().unwrap();
+        assert_eq!(live_filters(&state), 0);
+        assert_eq!(device_bands(&state, &pushes), Vec::new());
+        assert!(
+            pushes.lock().unwrap()[1].is_empty(),
+            "the EQ the device came with must go before anything else"
+        );
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn bypass_holds_through_an_offload_mode_change() {
+        let dir = TempDir::new("mode");
+        let state = app(&dir, OffloadMode::FirstX);
+        let (session, pushes) = device();
+        state.engage_device(session);
+        let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
+        state.apply_config(&eq, None, false, false).unwrap();
+        state.toggle_bypass().unwrap();
+
+        state.set_offload_mode(OffloadMode::MinimizePreamp).unwrap();
+        assert!(state.is_bypassed());
+        assert_eq!(live_filters(&state), 0);
+        assert_eq!(state.full_eq(), Some(eq));
+        assert_eq!(device_bands(&state, &pushes), Vec::new());
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn tone_change_while_bypassed_waits_for_bypass_to_end() {
+        let dir = TempDir::new("tone");
+        let state = app(&dir, OffloadMode::ApoOnly);
+        let eq = unsaved_eq(&[3.0]);
+        state.apply_config(&eq, None, false, false).unwrap();
+        state.toggle_bypass().unwrap();
+
+        let tone = Tone {
+            bass: 4.0,
+            ..Default::default()
+        };
+        state.set_tone(&tone).unwrap();
+        assert!(state.is_bypassed());
+        assert_eq!(live_filters(&state), 0);
+        assert_eq!(state.manager().tone().unwrap(), tone); // saved all the same
+
+        state.toggle_bypass().unwrap();
+        assert_eq!(live_filters(&state), 2); // the band and the bass shelf
+        assert_eq!(state.manager().base_config().unwrap(), eq);
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn changing_the_preset_folder_keeps_bypass_and_the_eq_behind_it() {
+        let dir = TempDir::new("folder");
+        let state = app(&dir, OffloadMode::FirstX);
+        let (session, _) = device();
+        state.engage_device(session);
+        let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
+        state.apply_config(&eq, None, false, false).unwrap();
+
+        // Changed first, bypassed after: the bands on the device aren't lost.
+        let folder = |name: &str| dir.0.join(name).to_string_lossy().into_owned();
+        state.set_presets_dir(&folder("a")).unwrap();
+        state.toggle_bypass().unwrap();
+        // Changed while bypassed.
+        state.set_presets_dir(&folder("b")).unwrap();
+        assert!(state.is_bypassed());
+
+        state.toggle_bypass().unwrap();
+        assert!(!state.is_bypassed());
+        assert_eq!(state.full_eq(), Some(eq));
+        assert_eq!(live_filters(&state), 1);
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn ending_bypass_restores_the_active_preset() {
+        let dir = TempDir::new("active");
+        let state = app(&dir, OffloadMode::FirstX);
+        let (session, _) = device();
+        state.engage_device(session);
+        state.save_config("HD 600", &unsaved_eq(&[1.0])).unwrap();
+        state.apply("HD 600").unwrap();
+        // An unsaved edit on top: still that preset, before and after.
+        state
+            .apply_config(&unsaved_eq(&[2.0, 3.0, 4.0]), None, false, false)
+            .unwrap();
+        assert_eq!(state.active().as_deref(), Some("HD 600"));
+
+        state.toggle_bypass().unwrap();
+        assert_eq!(state.active(), None);
+        state.toggle_bypass().unwrap();
+        assert_eq!(state.active().as_deref(), Some("HD 600"));
+    }
 
     #[test]
     fn ui_state_accepts_each_allowlisted_key_with_its_shape() {

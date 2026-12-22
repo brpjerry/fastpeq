@@ -432,7 +432,8 @@
   function flashDevice() {
     if (!hwCommitToApply || !offloadActive || loading || comparing || readOnly) return;
     committing = true;
-    api.applyLive(buildConfig(false), livePregain, true).catch((e) => (err = String(e)));
+    // The edit itself already went live, so this has nothing to end a bypass for.
+    api.applyLive(buildConfig(false), livePregain, true, true).catch((e) => (err = String(e)));
     if (commitLock) clearTimeout(commitLock);
     commitLock = setTimeout(() => (committing = false), hwCommitDelay);
   }
@@ -873,12 +874,12 @@
   // dirties the preset), and only when a derived stage owns part of the output
   // — Auto Preamp or an offload split — so config.txt tracks a recomputed
   // preamp/pregain the user didn't edit. Shared by the on-load apply, the
-  // offload-selection refresh, and the tone-change re-apply, so their guards
-  // can't drift apart.
-  function reassertLive() {
+  // offload-selection refresh, the tone-change re-apply, and App (when a bypass
+  // ends, which held all of these back), so their guards can't drift apart.
+  export function reassertLive() {
     if (loading || comparing || readOnly) return;
     if (!effectiveAuto && !offloadActive) return;
-    api.applyLive(buildConfig(false), livePregain).catch((e) => (err = String(e)));
+    api.applyLive(buildConfig(false), livePregain, false, true).catch((e) => (err = String(e)));
   }
 
   // Auto Preamp's master gain has to account for the global tone overlay, but the
@@ -992,7 +993,7 @@
         // config.txt too, so the new content doesn't wear an old name.
         restoredTag = "";
         tagBaseKey = "";
-        api.applyLive(buildConfig(false), livePregain).catch((e) => (err = String(e)));
+        api.applyLive(buildConfig(false), livePregain, false, true).catch((e) => (err = String(e)));
       }
     } catch (e) {
       err = String(e);
