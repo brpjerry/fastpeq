@@ -579,11 +579,7 @@ impl Manager {
 
     /// The persisted tone-knob values (flat if none have been set).
     pub fn tone(&self) -> io::Result<Tone> {
-        match fs::read_to_string(self.tone_path()) {
-            Ok(text) => Ok(serde_json::from_str(&text).unwrap_or_default()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Tone::default()),
-            Err(e) => Err(e),
-        }
+        read_json(&self.tone_path())
     }
 
     /// Persist new tone values WITHOUT touching the live config — for callers

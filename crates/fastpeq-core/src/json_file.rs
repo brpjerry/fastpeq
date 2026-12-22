@@ -1,5 +1,5 @@
-//! The app's own JSON files (settings, preset sidecars): read and replaced
-//! without ever losing one that couldn't be read.
+//! The app's own JSON files (settings, UI state, preset sidecars): read and
+//! replaced without ever losing one that couldn't be read.
 
 use crate::apo::writer;
 use serde::{Serialize, de::DeserializeOwned};
@@ -23,7 +23,11 @@ pub fn read_json<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
 /// parse as a `T`) is first renamed to `<name>.damaged-<n>`, so it can still be
 /// recovered by hand; one that can't be read is an error and stays as it is.
 pub fn write_json<T: Serialize + DeserializeOwned>(path: &Path, value: &T) -> io::Result<()> {
-    let text = serde_json::to_string_pretty(value)?;
+    write_json_text::<T>(path, &serde_json::to_string_pretty(value)?)
+}
+
+/// [`write_json`] for a document that is text already.
+pub fn write_json_text<T: DeserializeOwned>(path: &Path, text: &str) -> io::Result<()> {
     match fs::read(path) {
         Ok(bytes) if serde_json::from_slice::<T>(&bytes).is_err() => {
             fs::rename(path, damaged_path(path))?;
@@ -31,7 +35,7 @@ pub fn write_json<T: Serialize + DeserializeOwned>(path: &Path, value: &T) -> io
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    writer::write_text_atomic(path, &text)
+    writer::write_text_atomic(path, text)
 }
 
 /// The first free `<name>.damaged-<n>` next to `path`.

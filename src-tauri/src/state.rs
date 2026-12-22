@@ -4,7 +4,7 @@
 
 use crate::audio;
 use fastpeq_core::apo::{device as apo_device, env};
-use fastpeq_core::json_file::{read_json, write_json};
+use fastpeq_core::json_file::{read_json, write_json, write_json_text};
 use fastpeq_core::{
     Category, Config, ImportReport, Manager as CoreManager, OffloadMode, PresetStore, Tone,
     offload, provenance,
@@ -1240,10 +1240,11 @@ impl AppState {
     /// that way once — see [`AppState::set_hotkey_bindings`]). A file in the app
     /// data dir survives that. The content is opaque, but each key's document
     /// must at least have the right top-level JSON type so a confused caller
-    /// can't replace the file with garbage.
+    /// can't replace the file with garbage. A damaged file is kept (see
+    /// [`write_json`]): imported measurements can't be made again from here.
     pub fn set_ui_state(&self, key: &str, json: &str) -> Result<(), String> {
         validate_ui_state(key, json)?;
-        fastpeq_core::apo::write_text_atomic(&ui_state_path(&self.data_dir, key), json)
+        write_json_text::<serde::de::IgnoredAny>(&ui_state_path(&self.data_dir, key), json)
             .map_err(|e| e.to_string())
     }
 }
@@ -1633,6 +1634,23 @@ mod tests {
 
         std::fs::create_dir(dir.0.join("hotkeys.json")).unwrap();
         assert!(state.ui_state("hotkeys").is_err());
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn saving_ui_state_keeps_every_damaged_file() {
+        let dir = TempDir::new("damaged-ui-state");
+        let state = app(&dir, OffloadMode::ApoOnly);
+        let file = |name: &str| std::fs::read_to_string(dir.0.join(name)).unwrap();
+        for damaged in ["{\"HD 600\": {\"meas", "{\"HD 6"] {
+            std::fs::write(dir.0.join("preset-view.json"), damaged).unwrap();
+            state.set_ui_state("preset-view", "{}").unwrap();
+            state.set_ui_state("preset-view", "{\"A\":{}}").unwrap();
+        }
+        assert_eq!(file("preset-view.json.damaged-1"), "{\"HD 600\": {\"meas");
+        assert_eq!(file("preset-view.json.damaged-2"), "{\"HD 6");
+        assert_eq!(file("preset-view.json"), "{\"A\":{}}");
+        assert!(!dir.0.join("preset-view.json.damaged-3").exists());
     }
 
     // Bugs caught: 0, False positives: 0

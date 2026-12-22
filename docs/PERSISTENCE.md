@@ -26,9 +26,9 @@ rules it follows. Current as of v0.5.0.
   edit. The old localStorage store was once wiped by exactly the opposite
   behavior. A file that can't be read at all (locked by another program) is
   an error, never "no file".
-- **Damaged backend JSON is kept.** `settings.json`, `.categories.json` and
-  `.variants.json` read as defaults when they don't parse. The next change
-  first renames the damaged file to `<name>.damaged-<n>`
+- **Damaged JSON is kept.** `settings.json`, the UI state files,
+  `.categories.json` and `.variants.json` read as defaults when they don't
+  parse. The next change first renames the damaged file to `<name>.damaged-<n>`
   ([json_file.rs](../crates/fastpeq-core/src/json_file.rs)); a file that can't
   be read makes the change fail instead.
 - **Provenance over inference.** Which preset is active is *recorded* (a stamp
