@@ -390,8 +390,13 @@ describe("Editor", () => {
       });
       await waitFor(() => expect(bandCount(container)).toBe(2));
       expect(container.querySelector(".panel .err")!.textContent).toContain("read-only");
-      for (const control of [".preamp", ".pside", ".band", ".band-actions"])
+      for (const control of [".preamp", ".pside", ".band"])
         expect(container.querySelector(control)!.closest("[inert]"), control).toBeTruthy();
+      for (const button of container.querySelectorAll<HTMLButtonElement>(".band-actions > button"))
+        expect(button.disabled, button.textContent!).toBe(true);
+      // Looking at the other channels and scrolling the list still work.
+      for (const control of [".view-seg button", ".bands"])
+        expect(container.querySelector(control)!.closest("[inert]"), control).toBeNull();
 
       const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
       await fireEvent.input(gain, { target: { value: "3" } });

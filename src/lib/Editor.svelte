@@ -1123,12 +1123,12 @@
 
 {#snippet bandActions()}
   <div class="band-actions">
-    <button class="add" onclick={addBand}>+ Add band</button>
-    <button onclick={sortBands} disabled={shown.length < 2}>Sort by Hz</button>
+    <button class="add" onclick={addBand} disabled={readOnly}>+ Add band</button>
+    <button onclick={sortBands} disabled={readOnly || shown.length < 2}>Sort by Hz</button>
     <button
       class="clear-flat"
       onclick={removeZeroGain}
-      disabled={flatCount === 0}
+      disabled={readOnly || flatCount === 0}
       title="Remove every gain filter sitting at 0 dB (they have no effect)"
     >
       Remove 0 dB{flatCount ? ` · ${flatCount}` : ""}
@@ -1169,7 +1169,7 @@
 <!-- The preamp/balance row, band list, and band actions — identical in the
      inline panel and the expanded overlay's side column. -->
 {#snippet eqControls()}
-  <div class="eq-controls" inert={readOnly}>
+  <div class="lock" inert={readOnly}>
     <PreampRow
       autoPreamp={effectiveAuto}
       lockedAuto={forceAutoPreamp}
@@ -1187,21 +1187,22 @@
       onSchedule={schedule}
       onAutoPreampChange={setAutoPreamp}
     />
-    <FilterList
-      bind:bands
-      bind:view
-      bind:hoveredId
-      offloadedIdx={hwBandIdx}
-      {mutedIds}
-      {hybrid}
-      {engine}
-      {gainLimit}
-      onSchedule={schedule}
-      onChangeKind={changeKind}
-      onRemoveBand={removeBand}
-    />
-    {@render bandActions()}
   </div>
+  <FilterList
+    bind:bands
+    bind:view
+    bind:hoveredId
+    {readOnly}
+    offloadedIdx={hwBandIdx}
+    {mutedIds}
+    {hybrid}
+    {engine}
+    {gainLimit}
+    onSchedule={schedule}
+    onChangeKind={changeKind}
+    onRemoveBand={removeBand}
+  />
+  {@render bandActions()}
 {/snippet}
 
 {#if !expanded}
@@ -1425,10 +1426,10 @@
     pointer-events: none;
   }
   /* `inert` locks a preset the editor can't write back; this is only its look. */
-  .eq-controls {
+  .lock {
     display: contents;
   }
-  .eq-controls[inert] > :global(*) {
+  .lock[inert] > :global(*) {
     opacity: 0.5;
   }
   .overlay.comparing .graph-fit,
