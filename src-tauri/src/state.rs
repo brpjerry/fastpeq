@@ -233,6 +233,7 @@ fn build_inner(data_dir: &Path, presets_dir: PathBuf) -> Inner {
         tone,
         active: Active::Unknown,
         last_full: None,
+        live_written: false,
     }
 }
 
@@ -293,6 +294,17 @@ struct Inner {
     /// what bypass captures and un-bypass restores (across both stages). `None`
     /// when offload is off.
     last_full: Option<Config>,
+    /// Whether this run has written the live EQ. Until then `config.txt` may hold
+    /// just the software remainder an earlier run left there.
+    live_written: bool,
+}
+
+impl Inner {
+    /// Note a write of the live EQ. `split` is all of it, when a device runs part.
+    fn wrote_live(&mut self, split: Option<Config>) {
+        self.last_full = split;
+        self.live_written = true;
+    }
 }
 
 impl AppState {
@@ -407,7 +419,6 @@ impl AppState {
 
     /// Start offloading to the device `session` has open, with the current EQ.
     fn engage_device(&self, session: HardwareSession) {
-        let full = self.full_eq();
         let commit_to_apply = session.profile.commit_to_apply;
         *self.hardware.lock().unwrap() = Some(session);
         // RAM only — following the output shouldn't wear the device's flash.
@@ -417,12 +428,12 @@ impl AppState {
             self.clear_hardware_eq(commit_to_apply);
             return;
         }
-        if let Some(full) = full
+        if let Some(full) = self.full_eq()
             && self
                 .offload_apply(&full, None, false, None)
                 .unwrap_or(false)
         {
-            self.inner.lock().unwrap().last_full = Some(full);
+            self.inner.lock().unwrap().wrote_live(Some(full));
         }
     }
 
@@ -479,19 +490,27 @@ impl AppState {
     }
 
     /// The current full (un-split) EQ: the cached `last_full` while offloading,
-    /// otherwise reconstructed from the active preset's stamp, otherwise the live
-    /// `config.txt` as-is.
+    /// otherwise the live `config.txt`. One that this run hasn't written may be a
+    /// remainder, so there the preset its stamp names comes first.
     fn full_eq(&self) -> Option<Config> {
-        if let Some(full) = self.inner.lock().unwrap().last_full.clone() {
-            return Some(full);
+        let (manager, last_full, live_written) = {
+            let inner = self.inner.lock().unwrap();
+            (
+                inner.manager.clone(),
+                inner.last_full.clone(),
+                inner.live_written,
+            )
+        };
+        if last_full.is_some() {
+            return last_full;
         }
-        let manager = self.manager();
-        if let Ok(Some(name)) = manager.active_preset()
+        if !live_written
+            && let Ok(Some(name)) = manager.active_preset()
             && let Ok(cfg) = manager.load_preset(&name)
         {
             return Some(provenance::set(&cfg, &name));
         }
-        manager.current_config().ok()
+        manager.base_config().ok()
     }
 
     fn default_presets_dir(&self) -> PathBuf {
@@ -531,6 +550,7 @@ impl AppState {
             bypassed: inner.bypassed,
             restore: inner.restore.take(),
             last_full: inner.last_full.take(),
+            live_written: inner.live_written,
             ..build_inner(&self.data_dir, dir)
         };
         Ok(())
@@ -642,7 +662,7 @@ impl AppState {
         }
         let mut inner = self.inner.lock().unwrap();
         // Remember the stamped full base so a later bypass/un-bypass restores it.
-        inner.last_full = offloaded.then(|| provenance::set(&config, name));
+        inner.wrote_live(offloaded.then(|| provenance::set(&config, name)));
         inner.bypassed = false;
         inner.restore = None;
         inner.active = Active::Known(Some(name.to_string()));
@@ -663,12 +683,11 @@ impl AppState {
             let inner = self.inner.lock().unwrap();
             (inner.bypassed, inner.restore.clone())
         };
-        let offloaded = self.hardware_active();
         if bypassed {
             // Un-bypass: re-apply the exact base that was live before bypassing,
             // restoring both the software and (if offloaded) the hardware bands.
             let base = restore.unwrap_or_default();
-            let offloaded = offloaded && self.offload_apply(&base, None, true, None)?;
+            let offloaded = self.offload_apply(&base, None, true, None)?;
             if !offloaded {
                 let tone = self.tone_cache();
                 manager
@@ -677,7 +696,7 @@ impl AppState {
             }
             let mut inner = self.inner.lock().unwrap();
             // The output may have moved to or off a device since bypass began.
-            inner.last_full = offloaded.then_some(base);
+            inner.wrote_live(offloaded.then_some(base));
             inner.bypassed = false;
             inner.restore = None;
             inner.active = Active::Unknown; // the restored config may or may not match a preset
@@ -686,16 +705,13 @@ impl AppState {
             // exactly — including unsaved edits — then drop the filters from both
             // the software config and (if offloaded) the device.
             let live = manager.base_config().map_err(|e| e.to_string())?;
-            let full = if offloaded {
+            let last_full = self.inner.lock().unwrap().last_full.clone();
+            let full = match (last_full, provenance::name(&live)) {
                 // `live` is only the software remainder, but it has the stamp,
                 // which a live edit's full EQ lacks.
-                let full = self.full_eq().unwrap_or_default();
-                match provenance::name(&live) {
-                    Some(name) => provenance::set(&full, &name),
-                    None => full,
-                }
-            } else {
-                live
+                (Some(full), Some(name)) => provenance::set(&full, &name),
+                (Some(full), None) => full,
+                (None, _) => live,
             };
             self.clear_hardware_eq(true); // flatten the device's bands, if there is one
             manager.bypass().map_err(|e| e.to_string())?; // drop software filters
@@ -830,7 +846,7 @@ impl AppState {
                 .map_err(|e| e.to_string())?;
         }
         let mut inner = self.inner.lock().unwrap();
-        inner.last_full = offloaded.then(|| config.clone());
+        inner.wrote_live(offloaded.then(|| config.clone()));
         inner.bypassed = false; // a live edit writes real filters
         inner.restore = None;
         inner.active = Active::Unknown; // unsaved edits may match no preset
@@ -913,7 +929,7 @@ impl AppState {
                 None => self.manager().base_config().map_err(|e| e.to_string())?,
             };
             if self.offload_apply(&full, None, true, None)? {
-                self.inner.lock().unwrap().last_full = Some(full);
+                self.inner.lock().unwrap().wrote_live(Some(full));
             }
             self.invalidate_active();
         }
@@ -1467,6 +1483,38 @@ mod tests {
         let edited = live();
         state.leave_device();
         assert_eq!(live(), edited);
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn switching_to_a_device_keeps_an_unsaved_edit_of_a_preset() {
+        let dir = TempDir::new("unsaved");
+        let state = app(&dir, OffloadMode::FirstX);
+        state.save_config("HD 600", &unsaved_eq(&[1.0])).unwrap();
+        state.apply("HD 600").unwrap();
+        state
+            .apply_config(&unsaved_eq(&[4.0, 5.0]), None, false, false)
+            .unwrap();
+
+        let gains = |bands: Vec<HwBand>| bands.iter().map(|b| b.gain).collect::<Vec<_>>();
+        let (session, pushes) = device();
+        state.engage_device(session);
+        assert_eq!(gains(device_bands(&state, &pushes)), [4.0, 5.0]);
+
+        // The same for a bypass switched on and off after the session closed.
+        state.toggle_bypass().unwrap();
+        state.toggle_bypass().unwrap();
+        let (session, pushes) = device();
+        state.engage_device(session);
+        assert_eq!(gains(device_bands(&state, &pushes)), [4.0, 5.0]);
+        assert_eq!(state.active().as_deref(), Some("HD 600"));
+
+        // The next run finds only what the device left to software, so it has to
+        // go by the preset.
+        let state = app(&dir, OffloadMode::FirstX);
+        let (session, pushes) = device();
+        state.engage_device(session);
+        assert_eq!(gains(device_bands(&state, &pushes)), [1.0]);
     }
 
     // Bugs caught: 0, False positives: 0
