@@ -232,7 +232,7 @@
     // (e.g. on startup), so it opens in the right panel automatically.
     if (!selected && active) selected = active;
     // The EQ is back as it was before the bypass; its Auto Preamp may not be.
-    // Not when the tray ended it with another preset than the editor shows.
+    // Not when the editor shows another preset than the one that plays again.
     if (bypassEnded && active && active === selected) editor?.reassertLive();
   }
 
@@ -856,6 +856,7 @@
         apoOutput={status?.output_name ?? null}
         {forceAutoPreamp}
         offloadActive={!!offload?.active}
+        offloadDevice={offload?.device?.id}
         {hardwareOnly}
         hwUserPregain={offload?.device?.user_pregain ?? true}
         hwCommitToApply={offload?.device?.commit_to_apply ?? false}

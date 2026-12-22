@@ -408,13 +408,15 @@ impl AppState {
     /// Start offloading to the device `session` has open, with the current EQ.
     fn engage_device(&self, session: HardwareSession) {
         let full = self.full_eq();
+        let commit_to_apply = session.profile.commit_to_apply;
         *self.hardware.lock().unwrap() = Some(session);
+        // RAM only — following the output shouldn't wear the device's flash.
         if self.is_bypassed() {
-            // The device may hold an EQ of its own. Ours waits in `restore`.
-            self.clear_hardware_eq();
+            // The device may hold an EQ of its own. Ours waits in `restore`. One
+            // that plays only what is in its flash can't go quiet without a commit.
+            self.clear_hardware_eq(commit_to_apply);
             return;
         }
-        // RAM only — following the output shouldn't wear the device's flash.
         if let Some(full) = full
             && self
                 .offload_apply(&full, None, false, None)
@@ -424,20 +426,24 @@ impl AppState {
         }
     }
 
-    /// No longer offloading: put the full EQ back into software.
+    /// No longer offloading: put the full EQ back into software. Without a
+    /// `last_full` it is there already, from a write since the session was taken.
     fn leave_device(&self) {
         let manager = self.manager();
-        let (bypassed, restore) = {
-            let inner = self.inner.lock().unwrap();
-            (inner.bypassed, inner.restore.clone())
+        let (bypassed, restore, last_full) = {
+            let mut inner = self.inner.lock().unwrap();
+            (
+                inner.bypassed,
+                inner.restore.clone(),
+                inner.last_full.take(),
+            )
         };
         if bypassed {
             // Only its preamp: software takes over the headroom, not the filters.
             let _ = restore.map(|full| manager.bypass_config(&full));
-        } else if let Some(full) = self.full_eq() {
+        } else if let Some(full) = last_full {
             let _ = manager.apply_config(&full, &self.tone_cache());
         }
-        self.inner.lock().unwrap().last_full = None;
     }
 
     /// Re-run the APO endpoint check against the current default output and cache
@@ -691,7 +697,7 @@ impl AppState {
             } else {
                 live
             };
-            self.clear_hardware_eq(); // flatten the device's bands, if there is one
+            self.clear_hardware_eq(true); // flatten the device's bands, if there is one
             manager.bypass().map_err(|e| e.to_string())?; // drop software filters
             let mut inner = self.inner.lock().unwrap();
             inner.bypassed = true;
@@ -806,6 +812,13 @@ impl AppState {
         if reassert && self.is_bypassed() {
             return Ok(());
         }
+        // A live edit carries the active preset's stamp over from config.txt, but
+        // bypass took it out of there.
+        let restore = self.inner.lock().unwrap().restore.clone();
+        let config = &match restore.as_ref().and_then(provenance::name) {
+            Some(name) => provenance::set(config, &name),
+            None => config.clone(),
+        };
         // `commit` flashes the device (persist). Used by the editor to latch a live
         // edit on a commit-to-apply device (the DHA15), debounced so a drag isn't a
         // flash per frame; ordinary live writes pass `false`.
@@ -817,9 +830,7 @@ impl AppState {
                 .map_err(|e| e.to_string())?;
         }
         let mut inner = self.inner.lock().unwrap();
-        if offloaded {
-            inner.last_full = Some(config.clone());
-        }
+        inner.last_full = offloaded.then(|| config.clone());
         inner.bypassed = false; // a live edit writes real filters
         inner.restore = None;
         inner.active = Active::Unknown; // unsaved edits may match no preset
@@ -1005,11 +1016,16 @@ impl AppState {
     }
 
     /// Push a flat band set to the device (clears its EQ) without stopping the
-    /// worker. Used by bypass; a dead worker is ignored (status surfaces it).
-    fn clear_hardware_eq(&self) {
+    /// worker, in its flash too with `commit`. Used by bypass; a dead worker is
+    /// ignored (status surfaces it).
+    fn clear_hardware_eq(&self, commit: bool) {
         let hw = self.hardware.lock().unwrap();
         if let Some(session) = hw.as_ref() {
-            let _ = session.push_commit(Vec::new(), 0.0);
+            let _ = if commit {
+                session.push_commit(Vec::new(), 0.0)
+            } else {
+                session.push_live(Vec::new(), 0.0)
+            };
         }
     }
 
@@ -1258,20 +1274,21 @@ mod tests {
         }
     }
 
-    /// Everything a [`FakeDevice`] was told to run, oldest first.
-    type Pushes = std::sync::Arc<Mutex<Vec<Vec<HwBand>>>>;
+    /// Everything a [`FakeDevice`] was told to run, oldest first, and whether it
+    /// went to the device's flash.
+    type Pushes = std::sync::Arc<Mutex<Vec<(Vec<HwBand>, bool)>>>;
 
     /// An EQ device that takes every push. It starts out with an EQ of its own,
     /// as one does that was flashed in an earlier session.
     struct FakeDevice(Pushes);
 
     impl hardware::HardwareEq for FakeDevice {
-        fn push(&mut self, bands: &[HwBand], _: f64, _: bool) -> Result<(), String> {
-            self.0.lock().unwrap().push(bands.to_vec());
+        fn push(&mut self, bands: &[HwBand], _: f64, commit: bool) -> Result<(), String> {
+            self.0.lock().unwrap().push((bands.to_vec(), commit));
             Ok(())
         }
         fn pull(&mut self) -> Result<Vec<HwBand>, String> {
-            Ok(self.0.lock().unwrap().last().cloned().unwrap_or_default())
+            Ok(self.0.lock().unwrap().last().cloned().unwrap().0)
         }
         fn version(&mut self) -> Result<String, String> {
             Ok("fake".into())
@@ -1280,12 +1297,17 @@ mod tests {
 
     /// A session on a [`FakeDevice`] with room for two bands.
     fn device() -> (HardwareSession, Pushes) {
-        let pushes: Pushes = std::sync::Arc::new(Mutex::new(vec![vec![HwBand {
+        device_with(false)
+    }
+
+    fn device_with(commit_to_apply: bool) -> (HardwareSession, Pushes) {
+        let own = HwBand {
             kind: fastpeq_core::HwFilterType::Peak,
             freq: 60.0,
             gain: 9.0,
             q: 1.0,
-        }]]));
+        };
+        let pushes: Pushes = std::sync::Arc::new(Mutex::new(vec![(vec![own], false)]));
         let descriptor = DetectedDevice {
             id: "fake".into(),
             name: "Fake DAC".into(),
@@ -1293,7 +1315,7 @@ mod tests {
             model: "Fake DAC".into(),
             max_filters: 2,
             user_pregain: true,
-            commit_to_apply: false,
+            commit_to_apply,
             commit_delay_ms: 0,
         };
         let profile = fastpeq_core::HardwareProfile {
@@ -1305,7 +1327,7 @@ mod tests {
             supports_low_shelf: true,
             supports_high_shelf: true,
             user_pregain: true,
-            commit_to_apply: false,
+            commit_to_apply,
             commit_delay_ms: 0,
         };
         let held = pushes.clone();
@@ -1320,7 +1342,7 @@ mod tests {
         if let Some(session) = state.hardware.lock().unwrap().take() {
             session.stop();
         }
-        pushes.lock().unwrap().last().cloned().unwrap()
+        pushes.lock().unwrap().last().cloned().unwrap().0
     }
 
     /// A preamp and `gains.len()` peaks — an EQ no preset file holds.
@@ -1387,9 +1409,64 @@ mod tests {
         assert_eq!(live_filters(&state), 0);
         assert_eq!(device_bands(&state, &pushes), Vec::new());
         assert!(
-            pushes.lock().unwrap()[1].is_empty(),
+            pushes.lock().unwrap()[1].0.is_empty(),
             "the EQ the device came with must go before anything else"
         );
+    }
+
+    /// Picking a device as the output must not erase the EQ in its flash. Only a
+    /// device that plays nothing but its flash needs that to go quiet.
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn switching_to_a_device_while_bypassed_spares_its_flash() {
+        for commit_to_apply in [false, true] {
+            let dir = TempDir::new("flash");
+            let state = app(&dir, OffloadMode::FirstX);
+            state.toggle_bypass().unwrap();
+
+            let (session, pushes) = device_with(commit_to_apply);
+            state.engage_device(session);
+            assert_eq!(device_bands(&state, &pushes), Vec::new());
+            let flashed = pushes.lock().unwrap().iter().any(|(_, commit)| *commit);
+            assert_eq!(flashed, commit_to_apply);
+        }
+    }
+
+    /// Closing a session can take a while (it may owe the device a flash), and
+    /// what the user does meanwhile already goes to software.
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn leaving_a_device_keeps_what_software_took_over_meanwhile() {
+        let dir = TempDir::new("takeover");
+        let state = app(&dir, OffloadMode::FirstX);
+        state.save_config("HD 600", &unsaved_eq(&[1.0])).unwrap();
+        let live = || state.manager().current_config().unwrap();
+        let edit = |gains: &[f64]| {
+            state
+                .apply_config(&unsaved_eq(gains), None, false, false)
+                .unwrap();
+        };
+        let close_session = || state.hardware.lock().unwrap().take().unwrap().stop();
+
+        // Bypass turned off.
+        state.engage_device(device().0);
+        state.apply("HD 600").unwrap();
+        edit(&[2.0, 3.0]);
+        state.toggle_bypass().unwrap();
+        close_session();
+        state.toggle_bypass().unwrap();
+        let restored = live();
+        state.leave_device();
+        assert_eq!(live(), restored);
+
+        // A band edited.
+        state.engage_device(device().0);
+        state.apply("HD 600").unwrap();
+        close_session();
+        edit(&[4.0, 5.0]);
+        let edited = live();
+        state.leave_device();
+        assert_eq!(live(), edited);
     }
 
     // Bugs caught: 0, False positives: 0
@@ -1475,6 +1552,18 @@ mod tests {
         state.toggle_bypass().unwrap();
         assert_eq!(state.active(), None);
         state.toggle_bypass().unwrap();
+        assert_eq!(state.active().as_deref(), Some("HD 600"));
+
+        // The editor's own update of a derived value leaves the bypass alone. An
+        // edit ends it, and is an edit of the preset that was active before.
+        state.toggle_bypass().unwrap();
+        let eq = unsaved_eq(&[5.0, 6.0, 7.0]);
+        state.apply_config(&eq, None, false, true).unwrap();
+        assert!(state.is_bypassed());
+        assert_eq!(live_filters(&state), 0);
+        state.apply_config(&eq, None, false, false).unwrap();
+        assert!(!state.is_bypassed());
+        assert_eq!(live_filters(&state), 1);
         assert_eq!(state.active().as_deref(), Some("HD 600"));
     }
 

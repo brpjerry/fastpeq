@@ -775,7 +775,7 @@ describe("App bypass", () => {
       await changed(false, "Sennheiser HD600");
       expect(api.applyLive).toHaveBeenCalledTimes(1);
 
-      // The tray ended it with another preset: the editor's EQ must not replace it.
+      // The editor shows another preset than the one that plays: hands off.
       await changed(true, null);
       vi.mocked(api.applyLive).mockClear();
       await changed(false, "64 Audio U12t");
@@ -783,6 +783,40 @@ describe("App bypass", () => {
     } finally {
       setAutoPreamp(false);
     }
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("asks again which bands are offloaded when the output moves to another device", async () => {
+    withLibrary();
+    vi.mocked(api.activePreset).mockResolvedValue("Sennheiser HD600");
+    const device = (id: string) => ({
+      enabled: true,
+      active: true,
+      reconciled: true,
+      device: {
+        id,
+        name: id,
+        manufacturer: "",
+        model: id,
+        max_filters: 8,
+        user_pregain: true,
+        commit_to_apply: false,
+        commit_delay_ms: 0,
+      },
+      version: null,
+      error: null,
+      max_filters: 8,
+      mode: "first-x" as const,
+    });
+    vi.mocked(api.hardwareStatus).mockResolvedValue(device("one"));
+    render(App);
+    await waitFor(() => expect(api.offloadSelection).toHaveBeenCalled());
+
+    // Another device picks other bands from the same EQ.
+    vi.mocked(api.offloadSelection).mockClear();
+    vi.mocked(api.hardwareStatus).mockResolvedValue(device("two"));
+    listeners["fastpeq:changed"]({ payload: undefined });
+    await waitFor(() => expect(api.offloadSelection).toHaveBeenCalled());
   });
 
   // Bugs caught: 0, False positives: 0

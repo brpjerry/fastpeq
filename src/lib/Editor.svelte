@@ -44,6 +44,7 @@
     apoOutput = null,
     forceAutoPreamp = false,
     offloadActive = false,
+    offloadDevice,
     hardwareOnly = false,
     hwUserPregain = true,
     hwCommitToApply = false,
@@ -73,6 +74,8 @@
     /** Whether EQ offload to a hardware device is currently on (drives the per-band
      * "→ hardware" indicator). */
     offloadActive?: boolean;
+    /** Which device that is: each has room for different bands. */
+    offloadDevice?: string;
     /** Hardware Only offload is engaged (implies `offloadActive`): APO is flat, so
      * bands that don't fit on the device are muted — the curve, the clip check,
      * and the APO preamp all exclude them (and the inert tone overlay). */
@@ -91,7 +94,7 @@
 
   // Which band indices are currently sent to the hardware device. Queried from the
   // backend (the source of truth across all selection modes) and refreshed,
-  // debounced, whenever the bands change while offload is on.
+  // debounced, whenever the bands or the device change while offload is on.
   let hwBandIdx = $state<Set<number>>(new Set());
   $effect(() => {
     // Track the band shape so a freq/gain/Q/type/enable change re-queries.
@@ -99,6 +102,7 @@
       bands.map((b) => [b.enabled, b.kind, b.freq, b.gain, b.q, b.slope, b.channel.kind]),
     );
     void sig;
+    void offloadDevice;
     if (!offloadActive) {
       hwBandIdx = new Set();
       return;
