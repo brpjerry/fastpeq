@@ -248,6 +248,10 @@ describe("parseConfigEq Q seeding", () => {
     expect(near).toBeLessThan(-3);
     expect(octave).toBeCloseTo(0, 1);
   });
+  // Bugs caught: 0, False positives: 0
+  it("keeps a peak's Q of 0, with which Equalizer APO skips it", () => {
+    expect(qs(line("Peak", 0), line("AllPass", 0))).toEqual([0, 0]);
+  });
   it("leaves the other types without a Q unless their line had one", () => {
     expect(qs(line("LowShelf", null), line("LowShelf", 0.7), line("LowPass", null))).toEqual([
       null,

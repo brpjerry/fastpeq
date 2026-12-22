@@ -284,13 +284,15 @@ export function parseConfigEq(cfg: Config): ParsedConfigEq {
       }
     } else if (line.kind === "Filter") {
       const f = line.value;
+      // A notch with a Q of 0 plays like one without. (A peak doesn't play at
+      // all, so its 0 stays.)
+      const q = f.kind === "Notch" ? f.q || null : f.q;
       out.filters.push({
         enabled: f.enabled,
         kind: f.kind,
         freq: f.freq,
         gain: f.gain ?? 0,
-        // A Q of 0 counts as missing too, as in [apoBiquad].
-        q: kindHasQ(f.kind) ? f.q || missingQ(f.kind, f.gain ?? 0) : (f.q ?? null),
+        q: q ?? (kindHasQ(f.kind) ? missingQ(f.kind, f.gain ?? 0) : null),
         slope: f.slope ?? null,
         channel: f.channel,
       });
