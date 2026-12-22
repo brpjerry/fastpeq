@@ -13,7 +13,7 @@
   import { createHistory, type Snapshot } from "./history.svelte";
   import PreampRow from "./PreampRow.svelte";
   import FilterList from "./FilterList.svelte";
-  import { kindHasGain, kindHasQ, kindHasSlope, defaultQ, balanceTrim, toneFilters, peakGainDb, loudnessDb, parseConfigEq, bandInView, type BandView, type EngineFilter, type CurveFilter, type EditorBand } from "./eq";
+  import { kindHasGain, kindHasQ, kindHasSlope, defaultQ, balanceTrim, toneFilters, peakGainDb, loudnessDb, parseConfigEq, isSectioned, bandInView, type BandView, type EngineFilter, type CurveFilter, type EditorBand } from "./eq";
   import { parseRew, normalize, downsample, type MeasPoint } from "./measurement";
   import { getFilterShapes, getGainLimit, getToneHeadroom, getAutoPreamp, setAutoPreamp as saveAutoPreamp } from "./prefs.svelte";
   import { getTarget } from "./targets.svelte";
@@ -147,6 +147,9 @@
   let rawLines = $state<string[]>([]); // preserved verbatim (comments, Device:, etc.)
   let err = $state("");
   let loading = $state(true);
+  // The preset has parts the editor can't write back (see isSectioned): it is
+  // shown, but nothing here goes live or gets saved.
+  let readOnly = $state(false);
   let dirty = $state(false); // live changes not yet saved to the preset file
   let busy = $state(false);
   let nextId = 0;
@@ -426,7 +429,7 @@
   let committing = $state(false);
   let commitLock: ReturnType<typeof setTimeout> | null = null;
   function flashDevice() {
-    if (!hwCommitToApply || !offloadActive || loading || comparing) return;
+    if (!hwCommitToApply || !offloadActive || loading || comparing || readOnly) return;
     committing = true;
     api.applyLive(buildConfig(false), livePregain, true).catch((e) => (err = String(e)));
     if (commitLock) clearTimeout(commitLock);
@@ -455,6 +458,7 @@
     err = "";
     loading = true;
     dirty = false;
+    readOnly = false;
     comparing = false; // a fresh preset is live; nothing to compare against yet
     matchArmed = false; // ...and any matching session ends with it
     matchOff = false;
@@ -464,6 +468,7 @@
     hadPreamp = false;
     try {
       const cfg = await api.getPreset(presetName);
+      readOnly = isSectioned(cfg);
       const parsed = parseConfigEq(cfg); // shared with the A/B-compare ghost
       totalPreamp = parsed.preamp; // the preset's master preamp is the total (req 2)
       balance = parsed.balance;
@@ -759,6 +764,7 @@
       matchArmed = false;
       matchOff = false;
       histOpen = false;
+      readOnly = isSectioned(config);
       const parsed = parseConfigEq(config);
       bands = parsed.filters.map((f) => ({ ...f, id: nextId++ }));
       // The version's tag rides along: it goes into the live config.txt with
@@ -850,7 +856,8 @@
 
   // Throttled with a trailing call so the final position always gets written.
   function schedule() {
-    if (loading || comparing) return; // no live edits while auditioning the saved version
+    // No live edits while auditioning the saved version.
+    if (loading || comparing || readOnly) return;
     dirty = true;
     applyThrottle.schedule();
   }
@@ -862,7 +869,7 @@
   // offload-selection refresh, and the tone-change re-apply, so their guards
   // can't drift apart.
   function reassertLive() {
-    if (loading || comparing) return;
+    if (loading || comparing || readOnly) return;
     if (!effectiveAuto && !offloadActive) return;
     api.applyLive(buildConfig(false), livePregain).catch((e) => (err = String(e)));
   }
@@ -1144,6 +1151,16 @@
   </div>
 {/snippet}
 
+{#snippet notice()}
+  {#if err}<div class="err">{err}</div>{/if}
+  {#if readOnly}
+    <div class="err">
+      This preset is read-only here: it has separate parts for different devices or conditions,
+      which fastpeq can't edit. You can still apply it. To change it, edit its file.
+    </div>
+  {/if}
+{/snippet}
+
 <!-- The preamp/balance row, band list, and band actions — identical in the
      inline panel and the expanded overlay's side column. -->
 {#snippet eqControls()}
@@ -1181,7 +1198,7 @@
 {/snippet}
 
 {#if !expanded}
-  <section class="panel" class:comparing class:committing>
+  <section class="panel" class:comparing class:committing={committing || readOnly}>
     <div class="panel-head">
       <h2 title={subtitle ? `${name} · ${subtitle}` : name}>
         {name}{#if subtitle}<span class="subtitle">&nbsp;· {subtitle}</span>{/if}
@@ -1191,7 +1208,7 @@
       </div>
     </div>
 
-    {#if err}<div class="err">{err}</div>{/if}
+    {@render notice()}
 
     <div class="graph-wrap">
       <ResponseCurve filters={graphBands} preamp={livePreamp} {balance} {measurement} target={targetPoints} {compensate} {showMeas} reference={compareRef} />
@@ -1212,7 +1229,7 @@
 {/if}
 
 {#if expanded}
-  <div class="overlay" class:comparing class:committing>
+  <div class="overlay" class:comparing class:committing={committing || readOnly}>
     <div class="overlay-head">
       <h2 title={subtitle ? `${name} · ${subtitle}` : name}>
         {name}{#if subtitle}<span class="subtitle">&nbsp;· {subtitle}</span>{/if}
@@ -1232,7 +1249,7 @@
       </div>
     </div>
 
-    {#if err}<div class="err">{err}</div>{/if}
+    {@render notice()}
 
     <div class="overlay-body">
       <aside class="overlay-side">
@@ -1388,7 +1405,8 @@
   /* While comparing, the EQ controls are locked (dimmed, non-interactive) and
      the graph handles can't be dragged — only the live output is swapped. The same
      lock applies briefly while a commit-to-apply device flashes (`committing`), so a
-     fresh edit can't pile another write onto the one being latched. */
+     fresh edit can't pile another write onto the one being latched, and for good on
+     a preset the editor can't write back (`readOnly`). */
   .panel.comparing :global(.preamp),
   .panel.committing :global(.preamp),
   .panel.comparing :global(.bands),

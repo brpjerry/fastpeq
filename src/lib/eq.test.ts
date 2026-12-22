@@ -12,6 +12,7 @@ import {
   apoBiquad,
   DEFAULT_SHELF_S,
   parseConfigEq,
+  isSectioned,
   responseCurve,
   peakGainDb,
   aWeightDb,
@@ -258,6 +259,43 @@ describe("parseConfigEq Q seeding", () => {
       0.7,
       null,
     ]);
+  });
+});
+
+describe("isSectioned", () => {
+  const sectioned = (...lines: string[]) =>
+    isSectioned({
+      lines: lines.map((value) =>
+        value === "band"
+          ? {
+              kind: "Filter",
+              value: {
+                enabled: true,
+                kind: "Peak",
+                freq: 100,
+                gain: 1,
+                q: 1,
+                index: 1,
+                channel: both,
+              },
+            }
+          : { kind: "Raw", value },
+      ),
+    });
+
+  // Bugs caught: 0, False positives: 0
+  it("spots a config whose bands belong to different sections", () => {
+    expect(sectioned("Device: A", "band", "Device: B", "band")).toBe(true);
+    expect(sectioned("band", "Device: B", "band")).toBe(true);
+    expect(sectioned("If: sampleRate == 48000", "band", "EndIf:")).toBe(true);
+    expect(sectioned("  stage : pre-mix", "band", "Stage: post-mix", "band")).toBe(true);
+  });
+  // Bugs caught: 0, False positives: 0
+  it("leaves every config the editor can rebuild alone", () => {
+    expect(sectioned()).toBe(false);
+    expect(sectioned("Device: A")).toBe(false);
+    expect(sectioned("# notes", "Device: A", "Include: x.txt", "band")).toBe(false);
+    expect(sectioned("band", "# Device: B", "GraphicEQ: 25 -1", "band")).toBe(false);
   });
 });
 

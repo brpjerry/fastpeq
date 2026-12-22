@@ -2,11 +2,13 @@
 //!
 //! Modeled lines are emitted in a canonical APO form; [`Line::Raw`] lines are
 //! written back exactly as they came in. A `Channel:` directive is injected
-//! whenever a preamp/filter's channel differs from the one currently in effect,
-//! which (with the parser) makes `parse(serialize(config)) == config` hold even
-//! for left/right-scoped presets.
+//! whenever a line's channel differs from the one currently in effect, which
+//! (with the parser) makes `parse(serialize(config)) == config` hold even for
+//! left/right-scoped presets. A raw line's channel is the one the last raw
+//! `Channel:` line set, or both.
 
 use super::model::{Channel, Config, Filter, Line};
+use super::parse::{is_command, raw_channel_directive};
 use std::fmt::Write as _;
 
 /// Serialize a configuration to APO text. No trailing newline is added; the
@@ -14,12 +16,20 @@ use std::fmt::Write as _;
 pub fn serialize(config: &Config) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mut emitted = Channel::Both;
+    let mut raw_channel = Channel::Both;
 
     for line in &config.lines {
         let channel = match line {
             Line::Preamp { channel, .. } => Some(channel),
             Line::Filter(filter) => Some(&filter.channel),
-            Line::Raw(_) => None,
+            Line::Raw(raw) => match raw_channel_directive(raw) {
+                Some(channel) => {
+                    raw_channel = channel;
+                    emitted = raw_channel.clone(); // the line itself says so
+                    None
+                }
+                None => is_command(raw).then_some(&raw_channel),
+            },
         };
         if let Some(channel) = channel
             && *channel != emitted
@@ -38,7 +48,7 @@ pub fn serialize(config: &Config) -> String {
     lines.join("\n")
 }
 
-fn channel_directive(channel: &Channel) -> String {
+pub(crate) fn channel_directive(channel: &Channel) -> String {
     match channel {
         Channel::Both => "Channel: L R".to_string(),
         Channel::Left => "Channel: L".to_string(),

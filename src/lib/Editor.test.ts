@@ -369,6 +369,41 @@ describe("Editor", () => {
     expect(applied.lines.some((l) => l.kind === "Filter" && l.value.gain === 5)).toBe(true);
   });
 
+  // Bugs caught: 0, False positives: 0
+  it("shows a preset with several Device sections, but never writes it", async () => {
+    // Rebuilt, both bands would land under the last Device line.
+    const [bass, treble] = cfg(0, [
+      [100, 6, 1],
+      [8000, 6, 1],
+    ]).lines;
+    vi.mocked(api.applyLive).mockClear();
+    vi.mocked(api.savePreset).mockClear();
+    setAutoPreamp(true); // re-applies the live config on load
+    try {
+      const { container } = renderEditor({
+        lines: [
+          { kind: "Raw", value: "Device: Speakers" },
+          bass,
+          { kind: "Raw", value: "Device: Headphones" },
+          treble,
+        ],
+      });
+      await waitFor(() => expect(bandCount(container)).toBe(2));
+      expect(container.querySelector(".panel .err")!.textContent).toContain("read-only");
+
+      const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
+      await fireEvent.input(gain, { target: { value: "3" } });
+      await fireEvent.click(container.querySelector(".band-actions .add")!);
+      await new Promise((r) => setTimeout(r, 120)); // past the live-apply throttle
+
+      expect(api.applyLive).not.toHaveBeenCalled();
+      expect(container.querySelector<HTMLButtonElement>("button.primary")!.disabled).toBe(true);
+      expect(api.savePreset).not.toHaveBeenCalled();
+    } finally {
+      setAutoPreamp(false);
+    }
+  });
+
   it("keeps a slope shelf's slope, with no Q beside it, when an edit goes live", async () => {
     const shelf: Config = {
       lines: [

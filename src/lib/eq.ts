@@ -255,6 +255,21 @@ export interface ParsedConfigEq {
   raw: string[];
 }
 
+/** Mirrors `is_section` in crates/fastpeq-core/src/apo/parse.rs. */
+const SECTION_LINE = /^\s*(Device|Stage|If|ElseIf|Else|EndIf)\s*:/i;
+
+/**
+ * Whether parts of a config apply under different conditions: it has several
+ * `Device:` / `Stage:` / `If:` lines, or one after its first band or preamp.
+ * The editor can't rebuild such a config. It writes the raw lines ahead of the
+ * bands, which would put every band in the last section.
+ */
+export function isSectioned(cfg: Config): boolean {
+  const first = cfg.lines.findIndex((l) => l.kind !== "Raw");
+  const at = cfg.lines.flatMap((l, i) => (l.kind === "Raw" && SECTION_LINE.test(l.value) ? i : []));
+  return at.length > 1 || (first !== -1 && at.some((i) => i > first));
+}
+
 /** The Q a Q type is seeded with when its line has none: for a shelf the one
  *  Equalizer APO runs (S = [DEFAULT_SHELF_S] at its gain), so writing it out
  *  leaves the sound as it was; otherwise [unstatedQ]. */
