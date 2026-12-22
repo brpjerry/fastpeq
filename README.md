@@ -76,7 +76,7 @@ no restart, no process churn.
 > everything else in your config verbatim. A preset with separate parts for different devices or
 > conditions (several `Device:` lines, `Stage:`, `If:`) can be applied but not edited. Use it with
 > **APO Only** and flat tone controls: hardware offload ignores the conditions, and the tone
-> controls only reach the last part.
+> controls go at the end of the config, where other conditions may apply.
 
 ## Building from source
 

@@ -419,12 +419,18 @@ describe("Editor", () => {
     await waitFor(() => expect(bandCount(container)).toBe(1));
     vi.mocked(api.applyLive).mockClear();
     const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
-    await fireEvent.input(gain, { target: { value: "5" } }); // goes live at once
-    await fireEvent.input(gain, { target: { value: "6" } }); // waits for the throttle
+    vi.useFakeTimers();
+    try {
+      await fireEvent.input(gain, { target: { value: "5" } }); // goes live at once
+      await fireEvent.input(gain, { target: { value: "6" } }); // waits for the throttle
+      expect(api.applyLive).toHaveBeenCalledTimes(1);
 
-    await rerender({ name: "Another" });
-    await new Promise((r) => setTimeout(r, 120)); // past the live-apply throttle
-    expect(api.applyLive).toHaveBeenCalledTimes(1);
+      await rerender({ name: "Another" });
+      vi.advanceTimersByTime(1000);
+      expect(api.applyLive).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps a slope shelf's slope, with no Q beside it, when an edit goes live", async () => {

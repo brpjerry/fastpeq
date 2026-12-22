@@ -1163,8 +1163,8 @@
   {#if readOnly}
     <div class="err">
       This preset is read-only here: it has separate parts for different devices or conditions,
-      which fastpeq can't edit. The graph adds all parts together. You can still apply it. To
-      change it, edit its file.
+      which fastpeq can't edit. The graph combines the filters of all parts, so it may differ from
+      what you hear. You can still apply the preset. To change it, edit its file.
     </div>
   {/if}
 {/snippet}
