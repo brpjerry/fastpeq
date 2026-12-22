@@ -1244,7 +1244,7 @@ impl AppState {
     /// [`write_json`]): imported measurements can't be made again from here.
     pub fn set_ui_state(&self, key: &str, json: &str) -> Result<(), String> {
         validate_ui_state(key, json)?;
-        write_json_text::<serde::de::IgnoredAny>(&ui_state_path(&self.data_dir, key), json)
+        write_json_text::<serde_json::Value>(&ui_state_path(&self.data_dir, key), json)
             .map_err(|e| e.to_string())
     }
 }
@@ -1641,16 +1641,38 @@ mod tests {
     fn saving_ui_state_keeps_every_damaged_file() {
         let dir = TempDir::new("damaged-ui-state");
         let state = app(&dir, OffloadMode::ApoOnly);
-        let file = |name: &str| std::fs::read_to_string(dir.0.join(name)).unwrap();
-        for damaged in ["{\"HD 600\": {\"meas", "{\"HD 6"] {
-            std::fs::write(dir.0.join("preset-view.json"), damaged).unwrap();
+        let file = |name: &str| std::fs::read(dir.0.join(name)).unwrap();
+        // Cut short, and complete but no longer text.
+        let damaged = [&b"{\"HD 600\": {\"meas"[..], &b"{\"HD \xff\": {}}"[..]];
+        for bytes in damaged {
+            std::fs::write(dir.0.join("preset-view.json"), bytes).unwrap();
             state.set_ui_state("preset-view", "{}").unwrap();
             state.set_ui_state("preset-view", "{\"A\":{}}").unwrap();
         }
-        assert_eq!(file("preset-view.json.damaged-1"), "{\"HD 600\": {\"meas");
-        assert_eq!(file("preset-view.json.damaged-2"), "{\"HD 6");
-        assert_eq!(file("preset-view.json"), "{\"A\":{}}");
+        assert_eq!(file("preset-view.json.damaged-1"), damaged[0]);
+        assert_eq!(file("preset-view.json.damaged-2"), damaged[1]);
+        assert_eq!(file("preset-view.json"), b"{\"A\":{}}");
         assert!(!dir.0.join("preset-view.json.damaged-3").exists());
+    }
+
+    /// The real thing, which only Windows has: another program holds the file.
+    // Bugs caught: 0, False positives: 0
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_ui_state_file_is_an_error_and_stays_as_it_is() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = TempDir::new("locked-ui-state");
+        let state = app(&dir, OffloadMode::ApoOnly);
+        state.set_ui_state("hotkeys", "[1]").unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.0.join("hotkeys.json"))
+            .unwrap();
+        assert!(state.ui_state("hotkeys").is_err());
+        assert!(state.set_ui_state("hotkeys", "[]").is_err());
+        drop(lock);
+        assert_eq!(state.ui_state("hotkeys"), Ok(Some("[1]".into())));
     }
 
     // Bugs caught: 0, False positives: 0

@@ -14,6 +14,8 @@ import {
   setFilterShapes,
   getToneStep,
   setToneStep,
+  getToneVolumeCap,
+  setToneVolumeCap,
   setAutoPreamp,
   setSubPresets,
 } from "./lib/prefs.svelte";
@@ -783,6 +785,26 @@ describe("App bypass", () => {
     } finally {
       setAutoPreamp(false);
     }
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("saves the volume cap once, when its slider is let go", async () => {
+    const { container, getByLabelText } = render(App);
+    await fireEvent.click(getByLabelText("Settings"));
+    const slider = () => container.querySelector<HTMLInputElement>(".cap-row input")!;
+    await waitFor(() => expect(slider()).toBeTruthy());
+    const before = getToneVolumeCap();
+    vi.mocked(api.saveUiState).mockClear();
+
+    for (const value of ["0.3", "0.35", "0.4"])
+      await fireEvent.input(slider(), { target: { value } });
+    expect(container.querySelector(".cap-val")!.textContent).toBe("40%"); // follows the drag
+    expect(api.saveUiState).not.toHaveBeenCalled();
+
+    await fireEvent.change(slider());
+    expect(api.saveUiState).toHaveBeenCalledTimes(1);
+    expect(getToneVolumeCap()).toBe(0.4);
+    setToneVolumeCap(before);
   });
 
   // Bugs caught: 0, False positives: 0

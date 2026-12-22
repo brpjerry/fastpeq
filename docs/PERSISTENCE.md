@@ -99,8 +99,9 @@ entry.
    backend file — **before** the first data `reload()`, so panels don't render
    defaults and then flip.
 2. File exists and parses → it is authoritative; nothing is written back.
-3. File exists but is damaged / wrong shape → defaults, **no write**. The
-   backend can't read it at all → the localStorage backup, **no write**.
+3. File exists but is damaged / wrong shape → defaults (the theme keeps its
+   cached accent), **no write**. The backend can't read it at all → the
+   localStorage backup, **no write**.
 4. No file → one-time migration from localStorage (the whole-doc backup key
    first, then the pre-file per-pref legacy keys), then persisted.
 5. Every subsequent edit writes the file (source of truth) *and* the
