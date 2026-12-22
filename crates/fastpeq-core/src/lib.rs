@@ -14,6 +14,7 @@
 pub mod apo;
 pub mod category;
 pub mod history;
+pub mod json_file;
 pub mod manager;
 pub mod offload;
 pub mod peace;

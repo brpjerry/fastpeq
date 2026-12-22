@@ -513,6 +513,44 @@ fn store_rejects_unsafe_names() {
     assert!(store.path_for("Good Name 01").is_ok());
 }
 
+// Bugs caught: 0, False positives: 0
+#[test]
+fn damaged_sidecars_are_kept_when_an_edit_replaces_them() {
+    let tmp = TempDir::new("damaged");
+    let manager = Manager::new(
+        ApoInstall {
+            config_path: tmp.path().to_path_buf(),
+        },
+        PresetStore::new(tmp.path()),
+        tmp.path().join("backup.txt"),
+    );
+    manager.save_preset("HP", &sample_config()).unwrap();
+    let copy_of = |name: &str| {
+        fs::read_dir(tmp.path())
+            .unwrap()
+            .flatten()
+            .find(|e| {
+                let file = e.file_name().to_string_lossy().into_owned();
+                file.starts_with(name) && file != name
+            })
+            .map(|e| fs::read_to_string(e.path()).unwrap())
+    };
+
+    let categories = r#"{ "HP": "headphone", "IEM": "#;
+    fs::write(tmp.path().join(".categories.json"), categories).unwrap();
+    assert!(manager.categories().unwrap().is_empty()); // the presets still list
+    assert_eq!(copy_of(".categories.json"), None); // reading changes nothing
+    manager.set_category("HP", Some("iem".into())).unwrap();
+    assert_eq!(copy_of(".categories.json").as_deref(), Some(categories));
+    assert_eq!(manager.categories().unwrap()["HP"], "iem");
+
+    let variants = r#"{ "HP": { "selected": "#;
+    fs::write(tmp.path().join(".variants.json"), variants).unwrap();
+    manager.create_variant("HP", "Velour").unwrap();
+    assert_eq!(copy_of(".variants.json").as_deref(), Some(variants));
+    assert_eq!(manager.selected_variant("HP").as_deref(), Some("Velour"));
+}
+
 #[test]
 fn atomic_write_replaces_and_leaves_no_temp() {
     let tmp = TempDir::new("atomic");

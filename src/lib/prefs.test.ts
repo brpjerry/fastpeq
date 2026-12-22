@@ -83,6 +83,15 @@ describe("prefs persistence", () => {
     expect(api.saveUiState).not.toHaveBeenCalled();
   });
 
+  // Bugs caught: 0, False positives: 0
+  it("works from the backup copy, writing nothing, when the file can't be read", async () => {
+    localStorage.setItem(KEY, JSON.stringify({ filterSet: "basic" }));
+    vi.mocked(api.loadUiState).mockRejectedValue("locked by another program");
+    await initPrefs();
+    expect(getFilterSet()).toBe("basic");
+    expect(api.saveUiState).not.toHaveBeenCalled();
+  });
+
   it("persists every change to the file and the localStorage backup", () => {
     setFilterSet("basic");
     expect(api.saveUiState).toHaveBeenCalledTimes(1);

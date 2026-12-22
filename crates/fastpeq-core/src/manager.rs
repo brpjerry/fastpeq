@@ -10,6 +10,7 @@ use crate::apo::model::{Config, Line};
 use crate::apo::writer;
 use crate::category::Category;
 use crate::history::{self, PresetHistory, Revision, RevisionOp};
+use crate::json_file::{read_json, write_json};
 use crate::offload;
 use crate::parse;
 use crate::provenance;
@@ -232,17 +233,12 @@ impl Manager {
     }
 
     fn variant_meta(&self) -> io::Result<BTreeMap<String, VariantMeta>> {
-        match fs::read_to_string(self.variants_path()) {
-            Ok(text) => Ok(serde_json::from_str(&text).unwrap_or_default()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-            Err(e) => Err(e),
-        }
+        read_json(&self.variants_path())
     }
 
     fn write_variant_meta(&self, map: &BTreeMap<String, VariantMeta>) -> io::Result<()> {
         self.store.ensure_dir()?;
-        let text = serde_json::to_string_pretty(map).unwrap_or_else(|_| "{}".to_string());
-        writer::write_text_atomic(&self.variants_path(), &text)
+        write_json(&self.variants_path(), map)
     }
 
     /// Record which variant `name`'s preset file mirrors (`None` forgets the
@@ -553,11 +549,7 @@ impl Manager {
 
     /// The category of every classified preset. Unclassified presets are absent.
     pub fn categories(&self) -> io::Result<BTreeMap<String, Category>> {
-        match fs::read_to_string(self.categories_path()) {
-            Ok(text) => Ok(serde_json::from_str(&text).unwrap_or_default()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-            Err(e) => Err(e),
-        }
+        read_json(&self.categories_path())
     }
 
     /// Set a preset's category, or clear it with `None`.
@@ -576,8 +568,7 @@ impl Manager {
 
     fn write_categories(&self, map: &BTreeMap<String, Category>) -> io::Result<()> {
         self.store.ensure_dir()?;
-        let text = serde_json::to_string_pretty(map).unwrap_or_else(|_| "{}".to_string());
-        writer::write_text_atomic(&self.categories_path(), &text)
+        write_json(&self.categories_path(), map)
     }
 
     // --- Tone: a global bass/mid/treble overlay layered over the active preset ---
@@ -601,7 +592,7 @@ impl Manager {
     pub fn save_tone(&self, tone: &Tone) -> io::Result<()> {
         self.store.ensure_dir()?;
         let text = serde_json::to_string_pretty(tone).unwrap_or_else(|_| "{}".to_string());
-        writer::write_text_atomic(&self.tone_path(), &text)
+        writer::write_text_live(&self.tone_path(), &text) // once per step of a knob drag
     }
 
     /// Persist new tone values and re-lay the overlay over the current base EQ
@@ -799,7 +790,7 @@ impl Manager {
     fn write_live(&self, config: &Config) -> io::Result<()> {
         let config_file = self.install.config_file();
         writer::backup_once(&config_file, &self.backup_path)?;
-        writer::write_config_atomic(&config_file, config)
+        writer::write_config_live(&config_file, config)
     }
 }
 

@@ -4,29 +4,46 @@
 //! risks the engine reading a half-written file mid-save. Every write here goes
 //! to a sibling temp file first and is then renamed over the target, which is
 //! atomic on a single volume.
+//!
+//! The `_atomic` writes also flush that temp file to disk before the rename, so
+//! a power loss can't leave the new name on missing content. The `_live` ones
+//! don't: they run many times a second while the user drags a control, and what
+//! they write is rebuilt by the next edit or apply.
 
 use crate::apo::model::Config;
 use crate::apo::serialize::serialize;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Serialize `config` and atomically replace the file at `path`.
 pub fn write_config_atomic(path: &Path, config: &Config) -> io::Result<()> {
-    let mut text = serialize(config);
-    text.push('\n'); // APO config files conventionally end with a newline
-    write_atomic(path, text.as_bytes())
+    write_atomic(path, &config_text(config), true)
+}
+
+/// [`write_config_atomic`] for the live `config.txt`, without the flush.
+pub fn write_config_live(path: &Path, config: &Config) -> io::Result<()> {
+    write_atomic(path, &config_text(config), false)
+}
+
+fn config_text(config: &Config) -> String {
+    serialize(config) + "\n" // APO config files conventionally end with a newline
 }
 
 /// Write a neutral (empty) configuration — i.e. Equalizer APO passthrough.
 pub fn write_bypass(path: &Path) -> io::Result<()> {
-    write_config_atomic(path, &Config::new())
+    write_config_live(path, &Config::new())
 }
 
 /// Atomically write arbitrary UTF-8 text (used for sidecar metadata files).
 pub fn write_text_atomic(path: &Path, text: &str) -> io::Result<()> {
-    write_atomic(path, text.as_bytes())
+    write_atomic(path, text, true)
+}
+
+/// [`write_text_atomic`] for a file rewritten during a drag, without the flush.
+pub fn write_text_live(path: &Path, text: &str) -> io::Result<()> {
+    write_atomic(path, text, false)
 }
 
 /// Copy `config_file` to `backup_path`, but only if no backup exists yet.
@@ -48,7 +65,7 @@ pub fn backup_once(config_file: &Path, backup_path: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn write_atomic(path: &Path, text: &str, flush: bool) -> io::Result<()> {
     let dir = path.parent().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -58,8 +75,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
 
     let tmp = unique_temp_path(path);
-    fs::write(&tmp, bytes)?;
-    if let Err(e) = fs::rename(&tmp, path) {
+    let written = fs::File::create(&tmp).and_then(|mut file| {
+        file.write_all(text.as_bytes())?;
+        if flush { file.sync_all() } else { Ok(()) }
+    });
+    if let Err(e) = written.and_then(|()| fs::rename(&tmp, path)) {
         let _ = fs::remove_file(&tmp); // best-effort cleanup
         return Err(e);
     }
