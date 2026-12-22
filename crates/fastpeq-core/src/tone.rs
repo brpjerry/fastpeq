@@ -166,9 +166,9 @@ fn flip_channels(config: &Config) -> Config {
                 channel: flip(&f.channel),
                 ..f.clone()
             }),
-            Line::Raw(raw) => match raw_channel_directive(raw) {
-                Some(channel) if flip(&channel) != channel => {
-                    Line::Raw(channel_directive(&flip(&channel)))
+            Line::Raw(raw) => match raw_channel_directive(raw).map(|c| (flip(&c), c)) {
+                Some((flipped, channel)) if flipped != channel => {
+                    Line::Raw(channel_directive(&flipped))
                 }
                 _ => l.clone(),
             },

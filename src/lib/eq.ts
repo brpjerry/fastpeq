@@ -259,15 +259,17 @@ export interface ParsedConfigEq {
 const SECTION_LINE = /^\s*(Device|Stage|If|ElseIf|Else|EndIf)\s*:/i;
 
 /**
- * Whether parts of a config apply under different conditions: it has several
- * `Device:` / `Stage:` / `If:` lines, or one after its first band or preamp.
- * The editor can't rebuild such a config. It writes the raw lines ahead of the
- * bands, which would put every band in the last section.
+ * Whether parts of a config apply under different conditions: it has a
+ * `Device:` / `Stage:` / `If:` line anywhere but first, comments aside. The
+ * editor can't rebuild such a config. It writes the raw lines ahead of the
+ * bands, which would put every band in the last section. Mirrors `sectioned` in
+ * crates/fastpeq-core/src/apo/parse.rs.
  */
 export function isSectioned(cfg: Config): boolean {
-  const first = cfg.lines.findIndex((l) => l.kind !== "Raw");
-  const at = cfg.lines.flatMap((l, i) => (l.kind === "Raw" && SECTION_LINE.test(l.value) ? i : []));
-  return at.length > 1 || (first !== -1 && at.some((i) => i > first));
+  return cfg.lines
+    .filter((l) => l.kind !== "Raw" || !/^\s*(#|$)/.test(l.value))
+    .slice(1)
+    .some((l) => l.kind === "Raw" && SECTION_LINE.test(l.value));
 }
 
 /** The Q a Q type is seeded with when its line has none: for a shelf the one

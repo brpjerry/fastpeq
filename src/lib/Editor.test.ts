@@ -390,6 +390,8 @@ describe("Editor", () => {
       });
       await waitFor(() => expect(bandCount(container)).toBe(2));
       expect(container.querySelector(".panel .err")!.textContent).toContain("read-only");
+      for (const control of [".preamp", ".pside", ".band", ".band-actions"])
+        expect(container.querySelector(control)!.closest("[inert]"), control).toBeTruthy();
 
       const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
       await fireEvent.input(gain, { target: { value: "3" } });
@@ -1130,6 +1132,36 @@ describe("Editor history browser", () => {
     expect(api.getRevision).not.toHaveBeenCalled();
     expect(container.querySelector(".live")!.textContent).toContain("live");
     expect(container.querySelector(".comparing")).toBeNull();
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("refuses to restore a version with several sections, and keeps the edit", async () => {
+    vi.mocked(api.presetHistory).mockResolvedValue([REV]);
+    vi.mocked(api.getRevision).mockResolvedValue({
+      lines: [
+        { kind: "Raw", value: "Device: Speakers" },
+        ...cfg(0, [[100, 6, 1]]).lines,
+        { kind: "Raw", value: "Device: Headphones" },
+        ...cfg(0, [[8000, 6, 1]]).lines,
+      ],
+    });
+    const { container } = renderEditor(cfg(0, [[3000, 6, 1]]));
+    await waitFor(() => expect(bandCount(container)).toBe(1));
+    const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
+    await fireEvent.input(gain, { target: { value: "3" } });
+
+    await fireEvent.click(container.querySelector(".hist-btn")!);
+    await waitFor(() => expect(document.querySelector(".hist-menu .hist-restore")).toBeTruthy());
+    await fireEvent.click(document.querySelector(".hist-menu .hist-restore")!);
+    await waitFor(() => expect(container.querySelector(".panel .err")).toBeTruthy());
+
+    // Save still means the edit on screen, not the version's merged bands.
+    expect(bandCount(container)).toBe(1);
+    vi.mocked(api.savePreset).mockClear();
+    await fireEvent.click(container.querySelector(".primary")!);
+    await waitFor(() => expect(api.savePreset).toHaveBeenCalled());
+    const saved = vi.mocked(api.savePreset).mock.calls[0][1];
+    expect(saved.lines.filter((l) => l.kind === "Raw")).toEqual([]);
   });
 
   it("Restore loads the revision as an unsaved edit; only Save persists it", async () => {

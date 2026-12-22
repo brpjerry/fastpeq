@@ -310,6 +310,8 @@ fn sectioned_configs_round_trip_verbatim() {
          Device: Headphones\nChannel: L\nFilter 2: ON PK Fc 200 Hz Gain 1 dB Q 1\nInclude: x.txt",
         "If: sampleRate == 48000\nChannel: L\nPreamp: -3 dB\nEndIf:\n\
          Channel: L\nGraphicEQ: 25 -1",
+        "Channel: L\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1\nStage: pre-mix\n\
+         Channel: L\nGraphicEQ: 25 -1",
     ] {
         let config = parse(input);
         assert_eq!(serialize(&config), input);

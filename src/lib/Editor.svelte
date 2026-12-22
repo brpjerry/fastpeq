@@ -759,12 +759,17 @@
   async function restoreRevision(rev: api.Revision) {
     try {
       const config = await api.getRevision(name, rev.id);
+      if (readOnly || isSectioned(config)) {
+        histOpen = false;
+        err =
+          "Can't restore this version: it or the preset has separate parts for different devices or conditions.";
+        return;
+      }
       // End any compare session — we're replacing the edit it compared.
       comparing = false;
       matchArmed = false;
       matchOff = false;
       histOpen = false;
-      readOnly = isSectioned(config);
       const parsed = parseConfigEq(config);
       bands = parsed.filters.map((f) => ({ ...f, id: nextId++ }));
       // The version's tag rides along: it goes into the live config.txt with
@@ -856,7 +861,7 @@
 
   // Throttled with a trailing call so the final position always gets written.
   function schedule() {
-    // No live edits while auditioning the saved version.
+    // No live edits while loading, auditioning the saved version, or read-only.
     if (loading || comparing || readOnly) return;
     dirty = true;
     applyThrottle.schedule();
@@ -1164,41 +1169,43 @@
 <!-- The preamp/balance row, band list, and band actions — identical in the
      inline panel and the expanded overlay's side column. -->
 {#snippet eqControls()}
-  <PreampRow
-    autoPreamp={effectiveAuto}
-    lockedAuto={forceAutoPreamp}
-    bind:balance
-    {livePreamp}
-    offload={offloadActive}
-    userPregain={hwUserPregain}
-    {apoPreamp}
-    {hwPregain}
-    matchArmed={matchArmed && !matchOff}
-    {matchOffset}
-    onSetPreamp={setMasterPreamp}
-    onSetApo={setApoPreamp}
-    onSetDevice={setDevicePreamp}
-    onSchedule={schedule}
-    onAutoPreampChange={setAutoPreamp}
-  />
-  <FilterList
-    bind:bands
-    bind:view
-    bind:hoveredId
-    offloadedIdx={hwBandIdx}
-    {mutedIds}
-    {hybrid}
-    {engine}
-    {gainLimit}
-    onSchedule={schedule}
-    onChangeKind={changeKind}
-    onRemoveBand={removeBand}
-  />
-  {@render bandActions()}
+  <div class="eq-controls" inert={readOnly}>
+    <PreampRow
+      autoPreamp={effectiveAuto}
+      lockedAuto={forceAutoPreamp}
+      bind:balance
+      {livePreamp}
+      offload={offloadActive}
+      userPregain={hwUserPregain}
+      {apoPreamp}
+      {hwPregain}
+      matchArmed={matchArmed && !matchOff}
+      {matchOffset}
+      onSetPreamp={setMasterPreamp}
+      onSetApo={setApoPreamp}
+      onSetDevice={setDevicePreamp}
+      onSchedule={schedule}
+      onAutoPreampChange={setAutoPreamp}
+    />
+    <FilterList
+      bind:bands
+      bind:view
+      bind:hoveredId
+      offloadedIdx={hwBandIdx}
+      {mutedIds}
+      {hybrid}
+      {engine}
+      {gainLimit}
+      onSchedule={schedule}
+      onChangeKind={changeKind}
+      onRemoveBand={removeBand}
+    />
+    {@render bandActions()}
+  </div>
 {/snippet}
 
 {#if !expanded}
-  <section class="panel" class:comparing class:committing={committing || readOnly}>
+  <section class="panel" class:comparing class:committing>
     <div class="panel-head">
       <h2 title={subtitle ? `${name} · ${subtitle}` : name}>
         {name}{#if subtitle}<span class="subtitle">&nbsp;· {subtitle}</span>{/if}
@@ -1229,7 +1236,7 @@
 {/if}
 
 {#if expanded}
-  <div class="overlay" class:comparing class:committing={committing || readOnly}>
+  <div class="overlay" class:comparing class:committing>
     <div class="overlay-head">
       <h2 title={subtitle ? `${name} · ${subtitle}` : name}>
         {name}{#if subtitle}<span class="subtitle">&nbsp;· {subtitle}</span>{/if}
@@ -1266,7 +1273,7 @@
           onClear={clearMeasurement}
           onAlign={alignTarget}
         />
-        <div class="graph-fit">
+        <div class="graph-fit" inert={readOnly}>
           <CurveEditor
             bands={shown}
             preamp={livePreamp}
@@ -1405,8 +1412,7 @@
   /* While comparing, the EQ controls are locked (dimmed, non-interactive) and
      the graph handles can't be dragged — only the live output is swapped. The same
      lock applies briefly while a commit-to-apply device flashes (`committing`), so a
-     fresh edit can't pile another write onto the one being latched, and for good on
-     a preset the editor can't write back (`readOnly`). */
+     fresh edit can't pile another write onto the one being latched. */
   .panel.comparing :global(.preamp),
   .panel.committing :global(.preamp),
   .panel.comparing :global(.bands),
@@ -1417,6 +1423,13 @@
   .overlay.committing .overlay-side {
     opacity: 0.5;
     pointer-events: none;
+  }
+  /* `inert` locks a preset the editor can't write back; this is only its look. */
+  .eq-controls {
+    display: contents;
+  }
+  .eq-controls[inert] > :global(*) {
+    opacity: 0.5;
   }
   .overlay.comparing .graph-fit,
   .overlay.committing .graph-fit {

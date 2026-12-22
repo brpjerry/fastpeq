@@ -289,6 +289,8 @@ describe("isSectioned", () => {
     expect(sectioned("band", "Device: B", "band")).toBe(true);
     expect(sectioned("If: sampleRate == 48000", "band", "EndIf:")).toBe(true);
     expect(sectioned("  stage : pre-mix", "band", "Stage: post-mix", "band")).toBe(true);
+    // What comes ahead of the first section line is a section of its own.
+    expect(sectioned("Channel: L", "GraphicEQ: 25 -1", "Stage: pre-mix", "band")).toBe(true);
   });
   // Bugs caught: 0, False positives: 0
   it("leaves every config the editor can rebuild alone", () => {

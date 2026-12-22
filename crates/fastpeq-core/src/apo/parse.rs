@@ -23,7 +23,12 @@ pub fn parse(input: &str) -> Config {
     let mut raw_channel = Channel::Both; // what the raw lines so far say
     // APO skips every line of a section that doesn't apply, `Channel:` included.
     // With several of them no directive is redundant, so all are kept as written.
-    let sectioned = input.lines().filter(|l| is_section(l)).count() > 1;
+    // (Several: a section line anywhere but first. Mirrors `isSectioned` in eq.ts.)
+    let sectioned = input
+        .lines()
+        .filter(|l| is_command(l))
+        .skip(1)
+        .any(is_section);
 
     for raw in input.lines() {
         let trimmed = raw.trim();
