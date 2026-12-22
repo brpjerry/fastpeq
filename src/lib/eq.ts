@@ -51,8 +51,8 @@ export const kindHasGain = (k: FilterKind) => GAIN_KINDS.has(k);
 /** The types that always carry a Q (the editor shows and seeds one). The others
  *  — LS/HS/LP/HP — may still be given one, which Equalizer APO honours. */
 export const kindHasQ = (k: FilterKind) => Q_KINDS.has(k);
-/** The Q a band starts with when the user switches it to a type that needs one:
- *  1 for a peak, otherwise 1/√2. */
+/** The Q a band without a usable one gets when the user switches it to a type
+ *  that needs one: 1 for a peak, otherwise 1/√2. */
 export const defaultQ = (k: FilterKind) => (k === "Peak" ? 1 : Math.SQRT1_2);
 /** The Q of a non-shelf band whose line gives none: [defaultQ], except the 30
  *  Equalizer APO runs a notch at — mirrors `FilterKind::default_q` in

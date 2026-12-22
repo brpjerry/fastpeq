@@ -3,8 +3,8 @@
 //! the device's coefficient packets need.
 //!
 //! This module is pure and transport-agnostic — the actual USB/HID I/O lives in
-//! the Tauri shell (`src-tauri/src/hardware/`), mirroring how output-device
-//! switching lives in `src-tauri/src/audio.rs` rather than in the core. Keeping
+//! its own crate (`crates/fastpeq-hw`), mirroring how output-device switching
+//! lives in `src-tauri/src/audio.rs` rather than in the core. Keeping
 //! the split logic and the RBJ biquad computation here makes both unit-testable
 //! without a device attached.
 //!
