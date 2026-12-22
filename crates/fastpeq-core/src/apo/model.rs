@@ -288,12 +288,14 @@ impl FilterKind {
     }
 
     /// The Q fastpeq gives a non-shelf band whose line has none (a shelf's
-    /// comes from [`DEFAULT_SHELF_S`] instead): 1 for a peak, which APO rejects
-    /// without a Q, and otherwise 1/√2 — APO's own default, except that APO
-    /// gives a notch Q 30. Mirrors `defaultQ` in `src/lib/eq.ts`.
+    /// comes from [`DEFAULT_SHELF_S`] instead): APO's own default — 30 for a
+    /// notch, 1/√2 for the passes — and for the types APO rejects without a Q,
+    /// 1 for a peak and 1/√2 for an all pass. Mirrors `unstatedQ` in
+    /// `src/lib/eq.ts`.
     pub fn default_q(self) -> f64 {
         match self {
             FilterKind::Peak => 1.0,
+            FilterKind::Notch => 30.0,
             _ => std::f64::consts::FRAC_1_SQRT_2,
         }
     }
@@ -464,5 +466,18 @@ mod tests {
             band(Peak, 100.0, 6.0, None, None).apo_biquad(),
             Some((100.0, 1.0))
         );
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn notch_without_a_q_runs_at_apos_30() {
+        use FilterKind::Notch;
+        // Pinned in src/lib/eq.test.ts as well, so the two stay in step.
+        for (q, want) in [(None, 30.0), (Some(0.0), 30.0), (Some(2.0), 2.0)] {
+            assert_eq!(
+                band(Notch, 100.0, 0.0, q, None).apo_biquad(),
+                Some((100.0, want))
+            );
+        }
     }
 }

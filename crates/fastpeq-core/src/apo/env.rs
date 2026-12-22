@@ -75,6 +75,7 @@ pub fn detect() -> Result<ApoInstall, DetectError> {
 mod tests {
     use super::*;
 
+    // Bugs caught: 0, False positives: 1 (expects `\`, so it fails on Linux)
     #[test]
     fn config_file_appends_config_txt() {
         let install = ApoInstall {
