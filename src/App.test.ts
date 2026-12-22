@@ -23,6 +23,15 @@ import {
   getHotkeys,
   initHotkeys,
 } from "./lib/hotkeys.svelte";
+import {
+  clearPresetView,
+  getMeasurement,
+  getTargetId,
+  getTargetOffset,
+  setMeasurement,
+  setTargetId,
+  setTargetOffset,
+} from "./lib/preset-view.svelte";
 import App from "./App.svelte";
 
 // Capture event listeners (to fire "hotkey-pressed") and the window focus
@@ -969,6 +978,106 @@ describe("App undo-delete", () => {
     expect(container.querySelector(".toast")!.textContent).toContain("Deleted");
     expect(container.querySelector(".toast-action")).toBeNull();
     expect(api.restoreRevision).not.toHaveBeenCalled();
+  });
+
+  // The deleted preset's view state (imported measurement, target, offset) is
+  // kept for the Undo and cleaned up when its toast goes away.
+  describe("and the deleted preset's view state", () => {
+    const measurement = (name: string) => ({ name, points: [{ freq: 1000, spl: 0 }] });
+
+    /** The library, with a measurement on both presets and the HD600 just deleted. */
+    async function deleteHd600() {
+      withLibrary();
+      vi.mocked(api.deletePreset).mockResolvedValue({
+        revision: "1783300512345-delete",
+        variants: null,
+      });
+      const { container } = render(App);
+      await waitFor(() => expect(rows(container).length).toBe(2));
+      setMeasurement("Sennheiser HD600", measurement("deleted"));
+      setTargetId("Sennheiser HD600", "deleted-target");
+      setMeasurement("64 Audio U12t", measurement("kept"));
+      setTargetId("64 Audio U12t", "kept-target");
+      setTargetOffset("64 Audio U12t", 2.5);
+
+      vi.mocked(api.listPresets).mockResolvedValue(["64 Audio U12t"]);
+      await fireEvent.click(rowFor(container, "Sennheiser HD600").querySelector(".danger.icon")!);
+      await waitFor(() => expect(container.querySelector(".toast-action")).toBeTruthy());
+      return container;
+    }
+    afterEach(() => {
+      vi.useRealTimers();
+      clearPresetView("Sennheiser HD600");
+      clearPresetView("64 Audio U12t");
+    });
+
+    // Bugs caught: 0, False positives: 0
+    it("gives way to the settings of a preset renamed onto the name", async () => {
+      const container = await deleteHd600();
+
+      await fireEvent.dblClick(rowFor(container, "64 Audio U12t").querySelector(".name")!);
+      const input = container.querySelector(".rename-input")!;
+      await fireEvent.input(input, { target: { value: "Sennheiser HD600" } });
+      vi.mocked(api.listPresets).mockResolvedValue(["Sennheiser HD600"]);
+      await fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() =>
+        expect(container.querySelector(".toast")!.textContent).toContain("Renamed"),
+      );
+
+      expect(getMeasurement("Sennheiser HD600")?.name).toBe("kept");
+      expect(getTargetId("Sennheiser HD600")).toBe("kept-target");
+      expect(getTargetOffset("Sennheiser HD600")).toBe(2.5);
+      expect(getMeasurement("64 Audio U12t")).toBeNull();
+    });
+
+    // Bugs caught: 0, False positives: 0
+    it("is not inherited by a new preset created under the name", async () => {
+      const container = await deleteHd600();
+
+      await fireEvent.click(container.querySelector(".new-btn")!);
+      await fireEvent.input(container.querySelector(".create input")!, {
+        target: { value: "Sennheiser HD600" },
+      });
+      const fromScratch = [...container.querySelectorAll(".create-actions button")].find((b) =>
+        b.textContent!.includes("From scratch"),
+      )!;
+      withLibrary();
+      await fireEvent.click(fromScratch);
+      await waitFor(() =>
+        expect(container.querySelector(".toast")!.textContent).toContain("Created"),
+      );
+
+      expect(getMeasurement("Sennheiser HD600")).toBeNull();
+      expect(getTargetId("Sennheiser HD600")).toBe("flat");
+      expect(getMeasurement("64 Audio U12t")?.name).toBe("kept");
+    });
+
+    // Bugs caught: 0, False positives: 0
+    it("comes back with Undo", async () => {
+      const container = await deleteHd600();
+
+      withLibrary();
+      await fireEvent.click(container.querySelector(".toast-action")!);
+      await waitFor(() =>
+        expect(container.querySelector(".toast")!.textContent).toContain("Restored"),
+      );
+
+      expect(getMeasurement("Sennheiser HD600")?.name).toBe("deleted");
+      expect(getTargetId("Sennheiser HD600")).toBe("deleted-target");
+    });
+
+    // Bugs caught: 0, False positives: 0
+    it("is removed once the Undo toast expires", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const container = await deleteHd600();
+      expect(getMeasurement("Sennheiser HD600")?.name).toBe("deleted");
+
+      await vi.advanceTimersByTimeAsync(8000);
+
+      expect(container.querySelector(".toast")).toBeNull();
+      expect(getMeasurement("Sennheiser HD600")).toBeNull();
+      expect(getMeasurement("64 Audio U12t")?.name).toBe("kept");
+    });
   });
 });
 
