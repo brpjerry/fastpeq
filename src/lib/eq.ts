@@ -289,7 +289,8 @@ export function parseConfigEq(cfg: Config): ParsedConfigEq {
         kind: f.kind,
         freq: f.freq,
         gain: f.gain ?? 0,
-        q: f.q ?? (kindHasQ(f.kind) ? missingQ(f.kind, f.gain ?? 0) : null),
+        // A Q of 0 counts as missing too, as in [apoBiquad].
+        q: kindHasQ(f.kind) ? f.q || missingQ(f.kind, f.gain ?? 0) : (f.q ?? null),
         slope: f.slope ?? null,
         channel: f.channel,
       });

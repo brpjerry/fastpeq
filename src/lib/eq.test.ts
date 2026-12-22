@@ -238,10 +238,15 @@ describe("parseConfigEq Q seeding", () => {
   });
   // Bugs caught: 0, False positives: 0
   it("seeds a notch's missing Q with 30, and so draws it narrow", () => {
-    const { filters } = parseConfigEq({ lines: [line("Notch", null), line("Notch", 2)] });
-    expect(filters.map((f) => f.q)).toEqual([30, 2]);
-    // An octave away a Q-30 notch is flat, where a Q-0.71 one still cuts ~3 dB.
-    expect(responseCurve([filters[0]], 0, [200])[0]).toBeCloseTo(0, 1);
+    const { filters } = parseConfigEq({
+      lines: [line("Notch", null), line("Notch", 0), line("Notch", 2)],
+    });
+    expect(filters.map((f) => f.q)).toEqual([30, 30, 2]);
+    // It cuts right next to Fc and is flat an octave away, where a Q-0.71 one
+    // still cuts ~3 dB.
+    const [near, octave] = responseCurve([filters[0]], 0, [101, 200]);
+    expect(near).toBeLessThan(-3);
+    expect(octave).toBeCloseTo(0, 1);
   });
   it("leaves the other types without a Q unless their line had one", () => {
     expect(qs(line("LowShelf", null), line("LowShelf", 0.7), line("LowPass", null))).toEqual([
