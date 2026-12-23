@@ -73,7 +73,10 @@ no restart, no process churn.
    `config.txt` before taking over preset switching.
 
 > Windows 10/11, x64. fastpeq edits only the `Preamp:`/`Filter:` lines it manages and preserves
-> everything else in your config verbatim.
+> everything else in your config verbatim. A preset with separate parts for different devices or
+> conditions (several `Device:` lines, `Stage:`, `If:`) can be applied but not edited. Use it with
+> **APO Only** and flat tone controls: hardware offload ignores the conditions, and the tone
+> controls go at the end of the config, where other conditions may apply.
 
 ## Building from source
 
@@ -194,8 +197,10 @@ A hard split between a UI-agnostic Rust core and a thin Tauri + Svelte shell.
 
 The core models an APO configuration as an ordered list of lines. It only understands `Preamp:`
 and `Filter:` lines; everything else (`Include:`, `Device:`, `GraphicEQ:`, `Convolution:`,
-comments) is preserved **verbatim** so edits never mangle a user's config. The correctness
-guarantee is a lossless model round-trip:
+comments) is preserved **verbatim**, and on the channel it was written for, so edits never mangle
+a user's config. The editor writes those lines ahead of the bands, so it opens a config with
+several `Device:`, `Stage:` or `If:` parts as read-only instead of moving its bands into another
+part. The correctness guarantee is a lossless model round-trip:
 
 ```
 parse(serialize(config)) == config

@@ -369,6 +369,70 @@ describe("Editor", () => {
     expect(applied.lines.some((l) => l.kind === "Filter" && l.value.gain === 5)).toBe(true);
   });
 
+  // Bugs caught: 0, False positives: 0
+  it("shows a preset with several Device sections, but never writes it", async () => {
+    // Rebuilt, both bands would land under the last Device line.
+    const [bass, treble] = cfg(0, [
+      [100, 6, 1],
+      [8000, 6, 1],
+    ]).lines;
+    vi.mocked(api.applyLive).mockClear();
+    vi.mocked(api.savePreset).mockClear();
+    setAutoPreamp(true); // re-applies the live config on load
+    try {
+      const { container } = renderEditor({
+        lines: [
+          { kind: "Raw", value: "Device: Speakers" },
+          bass,
+          { kind: "Raw", value: "Device: Headphones" },
+          treble,
+        ],
+      });
+      await waitFor(() => expect(bandCount(container)).toBe(2));
+      expect(container.querySelector(".panel .err")!.textContent).toContain("read-only");
+      for (const control of [".preamp", ".pside", ".band"])
+        expect(container.querySelector(control)!.closest("[inert]"), control).toBeTruthy();
+      for (const button of container.querySelectorAll<HTMLButtonElement>(".band-actions > button"))
+        expect(button.disabled, button.textContent!).toBe(true);
+      // The file is applied as it is, so its missing preamp must show as clipping.
+      expect(container.querySelector(".clip")).toBeTruthy();
+      // Looking at the other channels and scrolling the list still work.
+      for (const control of [".view-seg button", ".bands"])
+        expect(container.querySelector(control)!.closest("[inert]"), control).toBeNull();
+
+      const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
+      await fireEvent.input(gain, { target: { value: "3" } });
+      await fireEvent.click(container.querySelector(".band-actions .add")!);
+      await new Promise((r) => setTimeout(r, 120)); // past the live-apply throttle
+
+      expect(api.applyLive).not.toHaveBeenCalled();
+      expect(container.querySelector<HTMLButtonElement>("button.primary")!.disabled).toBe(true);
+      expect(api.savePreset).not.toHaveBeenCalled();
+    } finally {
+      setAutoPreamp(false);
+    }
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("drops an edit still waiting to go live when another preset loads", async () => {
+    const { container, rerender } = renderEditor(cfg(-10, [[1000, 0, 1]]));
+    await waitFor(() => expect(bandCount(container)).toBe(1));
+    vi.mocked(api.applyLive).mockClear();
+    const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
+    vi.useFakeTimers();
+    try {
+      await fireEvent.input(gain, { target: { value: "5" } }); // goes live at once
+      await fireEvent.input(gain, { target: { value: "6" } }); // waits for the throttle
+      expect(api.applyLive).toHaveBeenCalledTimes(1);
+
+      await rerender({ name: "Another" });
+      vi.advanceTimersByTime(1000);
+      expect(api.applyLive).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a slope shelf's slope, with no Q beside it, when an edit goes live", async () => {
     const shelf: Config = {
       lines: [
@@ -1095,6 +1159,36 @@ describe("Editor history browser", () => {
     expect(api.getRevision).not.toHaveBeenCalled();
     expect(container.querySelector(".live")!.textContent).toContain("live");
     expect(container.querySelector(".comparing")).toBeNull();
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("refuses to restore a version with several sections, and keeps the edit", async () => {
+    vi.mocked(api.presetHistory).mockResolvedValue([REV]);
+    vi.mocked(api.getRevision).mockResolvedValue({
+      lines: [
+        { kind: "Raw", value: "Device: Speakers" },
+        ...cfg(0, [[100, 6, 1]]).lines,
+        { kind: "Raw", value: "Device: Headphones" },
+        ...cfg(0, [[8000, 6, 1]]).lines,
+      ],
+    });
+    const { container } = renderEditor(cfg(0, [[3000, 6, 1]]));
+    await waitFor(() => expect(bandCount(container)).toBe(1));
+    const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
+    await fireEvent.input(gain, { target: { value: "3" } });
+
+    await fireEvent.click(container.querySelector(".hist-btn")!);
+    await waitFor(() => expect(document.querySelector(".hist-menu .hist-restore")).toBeTruthy());
+    await fireEvent.click(document.querySelector(".hist-menu .hist-restore")!);
+    await waitFor(() => expect(container.querySelector(".panel .err")).toBeTruthy());
+
+    // Save still means the edit on screen, not the version's merged bands.
+    expect(bandCount(container)).toBe(1);
+    vi.mocked(api.savePreset).mockClear();
+    await fireEvent.click(container.querySelector(".primary")!);
+    await waitFor(() => expect(api.savePreset).toHaveBeenCalled());
+    const saved = vi.mocked(api.savePreset).mock.calls[0][1];
+    expect(saved.lines.filter((l) => l.kind === "Raw")).toEqual([]);
   });
 
   it("Restore loads the revision as an unsaved edit; only Save persists it", async () => {

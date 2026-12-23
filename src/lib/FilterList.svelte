@@ -6,6 +6,7 @@
     bands = $bindable(),
     view = $bindable(),
     hoveredId = $bindable(),
+    readOnly = false,
     offloadedIdx = new Set<number>(),
     mutedIds = new Set<number>(),
     hybrid = false,
@@ -18,6 +19,8 @@
     bands: EditorBand[];
     view: BandView;
     hoveredId: number | null;
+    /** Lock the rows. The channel tabs and scrolling keep working. */
+    readOnly?: boolean;
     /** Band indices currently sent to the hardware device — the backend's
      * selection verbatim; membership is never re-derived here (it may be
      * mode-driven today, user-assigned tomorrow). */
@@ -57,6 +60,7 @@
     if (e === "hw") return "No filters on the hardware device in this list.";
     if (v === "left") return "No left-only filters yet.";
     if (v === "right") return "No right-only filters yet.";
+    if (readOnly) return "No filters for both channels.";
     return "No filters yet — add a band to start shaping the curve.";
   }
 </script>
@@ -76,25 +80,27 @@
 </div>
 
 <div class="bands">
-  {#each bands as band, i (band.id)}
-    {#if inView(band, i, view)}
-      <BandRow
-        bind:band={bands[i]}
-        hovered={hoveredId === band.id}
-        offloaded={offloadedIdx.has(i)}
-        muted={mutedIds.has(band.id)}
-        {hybrid}
-        {gainLimit}
-        onChange={onSchedule}
-        onChangeKind={() => onChangeKind(band)}
-        onRemove={() => onRemoveBand(band.id)}
-        onHover={(active) => (hoveredId = active ? band.id : null)}
-      />
+  <div class="rows" inert={readOnly}>
+    {#each bands as band, i (band.id)}
+      {#if inView(band, i, view)}
+        <BandRow
+          bind:band={bands[i]}
+          hovered={hoveredId === band.id}
+          offloaded={offloadedIdx.has(i)}
+          muted={mutedIds.has(band.id)}
+          {hybrid}
+          {gainLimit}
+          onChange={onSchedule}
+          onChangeKind={() => onChangeKind(band)}
+          onRemove={() => onRemoveBand(band.id)}
+          onHover={(active) => (hoveredId = active ? band.id : null)}
+        />
+      {/if}
+    {/each}
+    {#if !shown.length}
+      <div class="none">{emptyMsg(view, engine)}</div>
     {/if}
-  {/each}
-  {#if !shown.length}
-    <div class="none">{emptyMsg(view, engine)}</div>
-  {/if}
+  </div>
 </div>
 
 <style>
@@ -137,6 +143,9 @@
     overflow-y: auto;
     border: 1px solid var(--border);
     border-radius: 8px;
+  }
+  .rows[inert] {
+    opacity: 0.5;
   }
   .none {
     color: var(--muted);

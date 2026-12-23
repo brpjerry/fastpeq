@@ -8,6 +8,7 @@
 //! filters here are kept out of the user's editable bands entirely.
 
 use crate::apo::model::{Channel, Config, Filter, FilterKind, Line};
+use crate::apo::{channel_directive, raw_channel_directive};
 use serde::{Deserialize, Serialize};
 
 /// Sentinel comments fencing the managed tone block in `config.txt`. APO ignores
@@ -142,9 +143,9 @@ pub fn compose(base: &Config, tone: &Tone) -> Config {
     out
 }
 
-/// Swap `Left`/`Right` on every per-channel `Preamp:`/`Filter:` line, leaving
-/// `Both`/other channels untouched. Its own inverse, so compose/strip round-trip
-/// cleanly.
+/// Swap `Left`/`Right` on every per-channel `Preamp:`/`Filter:` line and raw
+/// `Channel:` line, leaving `Both`/other channels untouched. Its own inverse, so
+/// compose/strip round-trip cleanly.
 fn flip_channels(config: &Config) -> Config {
     fn flip(c: &Channel) -> Channel {
         match c {
@@ -165,7 +166,12 @@ fn flip_channels(config: &Config) -> Config {
                 channel: flip(&f.channel),
                 ..f.clone()
             }),
-            other => other.clone(),
+            Line::Raw(raw) => match raw_channel_directive(raw).map(|c| (flip(&c), c)) {
+                Some((flipped, channel)) if flipped != channel => {
+                    Line::Raw(channel_directive(&flipped))
+                }
+                _ => l.clone(),
+            },
         })
         .collect();
     Config { lines }
@@ -349,6 +355,20 @@ mod tests {
 
         // Round-trip identity holds, so the active-preset match survives swap.
         assert_eq!(strip(&composed), base);
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn swap_keeps_an_unmodeled_line_on_its_ear() {
+        // Swapped at the end, so it has to be written for the other channel.
+        let base = crate::parse("Channel: L\nGraphicEQ: 25 -1");
+        let swap = Tone {
+            swap: true,
+            ..Default::default()
+        };
+        let live = crate::serialize(&compose(&base, &swap));
+        assert!(live.starts_with("Channel: R\nGraphicEQ: 25 -1\n"), "{live}");
+        assert_eq!(strip(&crate::parse(&live)), base);
     }
 
     #[test]

@@ -246,3 +246,84 @@ fn non_ascii_lines_are_preserved_not_panicked_on() {
         assert_eq!(serialize(&config), line);
     }
 }
+
+/// Lines we don't model keep the channel they were written under: the parser
+/// folds `Channel:` into the modeled lines, so it has to keep one for these.
+// Bugs caught: 0, False positives: 0
+#[test]
+fn unmodeled_lines_keep_their_channel() {
+    for raw in [
+        "GraphicEQ: 25 -1; 40 -2",
+        "Convolution: left.wav",
+        "Include: left.txt",
+    ] {
+        // Scoped to one channel, with everything after it back on both.
+        let input =
+            format!("Channel: L\n{raw}\nChannel: L R\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1");
+        let config = parse(&input);
+        assert_eq!(serialize(&config), input);
+        assert_eq!(parse(&serialize(&config)), config);
+
+        // On both channels, after a one-sided filter.
+        let input =
+            format!("Channel: L\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1\nChannel: L R\n{raw}");
+        let config = parse(&input);
+        assert_eq!(serialize(&config), input);
+        assert_eq!(parse(&serialize(&config)), config);
+    }
+}
+
+/// The scope belongs to the unmodeled line, not to its neighbours: dropping the
+/// bands (bypass) or moving the unmodeled lines ahead of them (the editor)
+/// leaves it as it was.
+// Bugs caught: 0, False positives: 0
+#[test]
+fn unmodeled_lines_keep_their_channel_when_the_bands_move() {
+    let config = parse(
+        "Channel: R\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1\nGraphicEQ: 25 -1\n\
+         Channel: L R\nInclude: both.txt\nFilter 2: ON PK Fc 200 Hz Gain 1 dB Q 1",
+    );
+    let (raw, bands): (Vec<Line>, Vec<Line>) = config
+        .lines
+        .into_iter()
+        .partition(|l| matches!(l, Line::Raw(_)));
+    let bypassed = "Channel: R\nGraphicEQ: 25 -1\nChannel: L R\nInclude: both.txt";
+    assert_eq!(serialize(&Config { lines: raw.clone() }), bypassed);
+
+    let lines = raw.into_iter().chain(bands).collect();
+    assert_eq!(
+        serialize(&Config { lines }),
+        format!(
+            "{bypassed}\nChannel: R\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1\n\
+             Channel: L R\nFilter 2: ON PK Fc 200 Hz Gain 1 dB Q 1"
+        )
+    );
+}
+
+/// Equalizer APO skips the `Channel:` lines of a section that doesn't apply, so
+/// with several sections even a repeated one can matter: all stay in place.
+// Bugs caught: 0, False positives: 0
+#[test]
+fn sectioned_configs_round_trip_verbatim() {
+    for input in [
+        "Device: Speakers\nChannel: L\nGraphicEQ: 25 -1\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1\n\
+         Device: Headphones\nChannel: L\nFilter 2: ON PK Fc 200 Hz Gain 1 dB Q 1\nInclude: x.txt",
+        "If: sampleRate == 48000\nChannel: L\nPreamp: -3 dB\nEndIf:\n\
+         Channel: L\nGraphicEQ: 25 -1",
+        "Channel: L\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1\nStage: pre-mix\n\
+         Channel: L\nGraphicEQ: 25 -1",
+    ] {
+        let config = parse(input);
+        assert_eq!(serialize(&config), input);
+        assert_eq!(parse(&serialize(&config)), config);
+    }
+}
+
+/// A Windows editor may start the file with a byte order mark. Counted as a
+/// command, it would turn the only `Device:` line into a second section.
+// Bugs caught: 0, False positives: 0
+#[test]
+fn a_byte_order_mark_is_not_part_of_the_first_line() {
+    let text = "# notes\nDevice: Speakers\nChannel: L\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1";
+    assert_eq!(parse(&format!("\u{feff}{text}")), parse(text));
+}

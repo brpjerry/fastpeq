@@ -13,7 +13,7 @@
   import { createHistory, type Snapshot } from "./history.svelte";
   import PreampRow from "./PreampRow.svelte";
   import FilterList from "./FilterList.svelte";
-  import { kindHasGain, kindHasQ, kindHasSlope, defaultQ, balanceTrim, toneFilters, peakGainDb, loudnessDb, parseConfigEq, bandInView, type BandView, type EngineFilter, type CurveFilter, type EditorBand } from "./eq";
+  import { kindHasGain, kindHasQ, kindHasSlope, defaultQ, balanceTrim, toneFilters, peakGainDb, loudnessDb, parseConfigEq, isSectioned, bandInView, type BandView, type EngineFilter, type CurveFilter, type EditorBand } from "./eq";
   import { parseRew, normalize, downsample, type MeasPoint } from "./measurement";
   import { getFilterShapes, getGainLimit, getToneHeadroom, getAutoPreamp, setAutoPreamp as saveAutoPreamp } from "./prefs.svelte";
   import { getTarget } from "./targets.svelte";
@@ -147,6 +147,9 @@
   let rawLines = $state<string[]>([]); // preserved verbatim (comments, Device:, etc.)
   let err = $state("");
   let loading = $state(true);
+  // The preset has parts the editor can't write back (see isSectioned): it is
+  // shown, but nothing here goes live or gets saved.
+  let readOnly = $state(false);
   let dirty = $state(false); // live changes not yet saved to the preset file
   let busy = $state(false);
   let nextId = 0;
@@ -173,8 +176,9 @@
   // running (both sides audition on their anti-clip preamp — unless the user
   // opted out via the switch). None of the forced states overwrite the user's
   // stored preference — they just override the effective behavior while active.
+  // A read-only preset is applied as its file has it, so the toggle does nothing.
   const effectiveAuto = $derived(
-    matchArmed ? forceAutoPreamp || !matchOff : forceAutoPreamp || autoPreamp,
+    forceAutoPreamp || (!readOnly && (matchArmed ? !matchOff : autoPreamp)),
   );
 
   // Auto-preamp value for a band set: the lowest (≤ 0) master preamp that keeps the
@@ -426,7 +430,7 @@
   let committing = $state(false);
   let commitLock: ReturnType<typeof setTimeout> | null = null;
   function flashDevice() {
-    if (!hwCommitToApply || !offloadActive || loading || comparing) return;
+    if (!hwCommitToApply || !offloadActive || loading || comparing || readOnly) return;
     committing = true;
     api.applyLive(buildConfig(false), livePregain, true).catch((e) => (err = String(e)));
     if (commitLock) clearTimeout(commitLock);
@@ -452,9 +456,11 @@
   });
 
   async function load(presetName: string) {
+    applyThrottle.cancel(); // an edit of the outgoing preset must not land on this one
     err = "";
     loading = true;
     dirty = false;
+    readOnly = false;
     comparing = false; // a fresh preset is live; nothing to compare against yet
     matchArmed = false; // ...and any matching session ends with it
     matchOff = false;
@@ -464,6 +470,7 @@
     hadPreamp = false;
     try {
       const cfg = await api.getPreset(presetName);
+      readOnly = isSectioned(cfg);
       const parsed = parseConfigEq(cfg); // shared with the A/B-compare ghost
       totalPreamp = parsed.preamp; // the preset's master preamp is the total (req 2)
       balance = parsed.balance;
@@ -754,6 +761,12 @@
   async function restoreRevision(rev: api.Revision) {
     try {
       const config = await api.getRevision(name, rev.id);
+      if (readOnly || isSectioned(config)) {
+        histOpen = false;
+        err =
+          "Can't restore this version: it or the preset has separate parts for different devices or conditions.";
+        return;
+      }
       // End any compare session — we're replacing the edit it compared.
       comparing = false;
       matchArmed = false;
@@ -850,7 +863,8 @@
 
   // Throttled with a trailing call so the final position always gets written.
   function schedule() {
-    if (loading || comparing) return; // no live edits while auditioning the saved version
+    // No live edits while loading, auditioning the saved version, or read-only.
+    if (loading || comparing || readOnly) return;
     dirty = true;
     applyThrottle.schedule();
   }
@@ -862,7 +876,7 @@
   // offload-selection refresh, and the tone-change re-apply, so their guards
   // can't drift apart.
   function reassertLive() {
-    if (loading || comparing) return;
+    if (loading || comparing || readOnly) return;
     if (!effectiveAuto && !offloadActive) return;
     api.applyLive(buildConfig(false), livePregain).catch((e) => (err = String(e)));
   }
@@ -1111,12 +1125,12 @@
 
 {#snippet bandActions()}
   <div class="band-actions">
-    <button class="add" onclick={addBand}>+ Add band</button>
-    <button onclick={sortBands} disabled={shown.length < 2}>Sort by Hz</button>
+    <button class="add" onclick={addBand} disabled={readOnly}>+ Add band</button>
+    <button onclick={sortBands} disabled={readOnly || shown.length < 2}>Sort by Hz</button>
     <button
       class="clear-flat"
       onclick={removeZeroGain}
-      disabled={flatCount === 0}
+      disabled={readOnly || flatCount === 0}
       title="Remove every gain filter sitting at 0 dB (they have no effect)"
     >
       Remove 0 dB{flatCount ? ` · ${flatCount}` : ""}
@@ -1144,30 +1158,44 @@
   </div>
 {/snippet}
 
+{#snippet notice()}
+  {#if err}<div class="err">{err}</div>{/if}
+  {#if readOnly}
+    <div class="err">
+      This preset is read-only here: it has separate parts for different devices or conditions,
+      which fastpeq can't edit. The graph combines the filters of all parts, so it may differ from
+      what you hear. You can still apply the preset. To change it, edit its file.
+    </div>
+  {/if}
+{/snippet}
+
 <!-- The preamp/balance row, band list, and band actions — identical in the
      inline panel and the expanded overlay's side column. -->
 {#snippet eqControls()}
-  <PreampRow
-    autoPreamp={effectiveAuto}
-    lockedAuto={forceAutoPreamp}
-    bind:balance
-    {livePreamp}
-    offload={offloadActive}
-    userPregain={hwUserPregain}
-    {apoPreamp}
-    {hwPregain}
-    matchArmed={matchArmed && !matchOff}
-    {matchOffset}
-    onSetPreamp={setMasterPreamp}
-    onSetApo={setApoPreamp}
-    onSetDevice={setDevicePreamp}
-    onSchedule={schedule}
-    onAutoPreampChange={setAutoPreamp}
-  />
+  <div class="lock" inert={readOnly}>
+    <PreampRow
+      autoPreamp={effectiveAuto}
+      lockedAuto={forceAutoPreamp}
+      bind:balance
+      {livePreamp}
+      offload={offloadActive}
+      userPregain={hwUserPregain}
+      {apoPreamp}
+      {hwPregain}
+      matchArmed={matchArmed && !matchOff}
+      {matchOffset}
+      onSetPreamp={setMasterPreamp}
+      onSetApo={setApoPreamp}
+      onSetDevice={setDevicePreamp}
+      onSchedule={schedule}
+      onAutoPreampChange={setAutoPreamp}
+    />
+  </div>
   <FilterList
     bind:bands
     bind:view
     bind:hoveredId
+    {readOnly}
     offloadedIdx={hwBandIdx}
     {mutedIds}
     {hybrid}
@@ -1191,7 +1219,7 @@
       </div>
     </div>
 
-    {#if err}<div class="err">{err}</div>{/if}
+    {@render notice()}
 
     <div class="graph-wrap">
       <ResponseCurve filters={graphBands} preamp={livePreamp} {balance} {measurement} target={targetPoints} {compensate} {showMeas} reference={compareRef} />
@@ -1232,7 +1260,7 @@
       </div>
     </div>
 
-    {#if err}<div class="err">{err}</div>{/if}
+    {@render notice()}
 
     <div class="overlay-body">
       <aside class="overlay-side">
@@ -1249,7 +1277,7 @@
           onClear={clearMeasurement}
           onAlign={alignTarget}
         />
-        <div class="graph-fit">
+        <div class="graph-fit" inert={readOnly}>
           <CurveEditor
             bands={shown}
             preamp={livePreamp}
@@ -1399,6 +1427,13 @@
   .overlay.committing .overlay-side {
     opacity: 0.5;
     pointer-events: none;
+  }
+  /* `inert` locks a preset the editor can't write back; this is only its look. */
+  .lock {
+    display: contents;
+  }
+  .lock[inert] > :global(*) {
+    opacity: 0.5;
   }
   .overlay.comparing .graph-fit,
   .overlay.committing .graph-fit {
