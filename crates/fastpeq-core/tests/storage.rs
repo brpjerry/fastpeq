@@ -831,6 +831,37 @@ fn repeated_preset_deletes_keep_every_archived_source_file() {
     );
 }
 
+/// Every kept entry is dated later than now, as after the clock was set back.
+// Bugs caught: 0, False positives: 0
+#[test]
+fn a_delete_stays_undoable_when_the_history_is_dated_in_the_future() {
+    let (_apo, presets, manager) = history_manager("hist-clock");
+    let deleted = band(5000.0, 0.5);
+    manager.save_preset("P", &deleted).unwrap();
+    let tomorrow = std::time::SystemTime::now() + std::time::Duration::from_secs(86_400);
+    let ms = tomorrow
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let dir = presets.path().join(".history").join("P");
+    fs::create_dir_all(&dir).unwrap();
+    for i in 0..30 {
+        let text = serialize(&band(100.0 + f64::from(i), 1.0));
+        fs::write(dir.join(format!("{}-save.txt", ms + i as u128)), text).unwrap();
+    }
+
+    let undo = manager.delete_preset("P").unwrap().revision.unwrap();
+
+    let history = manager.preset_history("P").unwrap();
+    assert_eq!(history[0].id, undo);
+    assert_eq!(history.len(), 30); // the oldest one made room
+    manager.restore_revision("P", &undo).unwrap();
+    assert_eq!(
+        fastpeq_core::history::normalize(&manager.load_preset("P").unwrap()),
+        deleted
+    );
+}
+
 #[test]
 fn rename_carries_history_along() {
     let (_apo, _presets, manager) = history_manager("hist-rename");
