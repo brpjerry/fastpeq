@@ -56,18 +56,18 @@ function parseStore(json: string): Record<string, PresetView> | null {
  */
 export async function initPresetView(): Promise<void> {
   let stored: string | null = null;
+  let failed = false;
   try {
     stored = await api.loadUiState(STATE_KEY);
   } catch {
-    // Backend unavailable (unit tests / plain browser) — fall through to the
-    // localStorage copy so the page still works.
+    failed = true; // show the localStorage copy, but write nothing
   }
   if (stored !== null) {
     store = parseStore(stored) ?? {};
     return;
   }
   store = loadJson(KEY, {});
-  persist();
+  if (!failed) persist();
 }
 
 /** Write the blob to preset-view.json (source of truth) + localStorage (backup). */

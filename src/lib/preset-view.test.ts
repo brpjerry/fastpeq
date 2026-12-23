@@ -71,6 +71,15 @@ describe("presetView persistence", () => {
     expect(api.saveUiState).not.toHaveBeenCalled();
   });
 
+  // Bugs caught: 0, False positives: 0
+  it("works from the backup copy, writing nothing, when the file can't be read", async () => {
+    localStorage.setItem(KEY, JSON.stringify({ D: { targetId: "t4" } }));
+    vi.mocked(api.loadUiState).mockRejectedValue("locked by another program");
+    await initPresetView();
+    expect(getTargetId("D")).toBe("t4");
+    expect(api.saveUiState).not.toHaveBeenCalled();
+  });
+
   it("persists every edit to the file and the localStorage backup", () => {
     setTargetId("C", "t1");
     expect(api.saveUiState).toHaveBeenCalledTimes(1);

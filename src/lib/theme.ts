@@ -83,8 +83,8 @@ export async function initTheme(): Promise<void> {
   try {
     stored = await api.loadUiState(STATE_KEY);
   } catch {
-    // Backend unavailable (unit tests / plain browser) — the cached accent is
-    // already applied, so there's nothing to do.
+    // The file can't be read — the cached accent is already applied, so there's
+    // nothing to do.
     return;
   }
   if (stored !== null) {

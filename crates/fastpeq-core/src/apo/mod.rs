@@ -12,4 +12,7 @@ pub use parse::parse;
 pub(crate) use parse::raw_channel_directive;
 pub(crate) use serialize::channel_directive;
 pub use serialize::serialize;
-pub use writer::{backup_once, write_bypass, write_config_atomic, write_text_atomic};
+pub use writer::{
+    backup_once, write_bypass, write_config_atomic, write_config_live, write_text_atomic,
+    write_text_live,
+};

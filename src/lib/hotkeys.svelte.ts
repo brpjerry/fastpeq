@@ -61,14 +61,16 @@ function parseBindings(json: string): Hotkey[] | null {
  * may be recoverable by hand, and the old localStorage store was once wiped by
  * exactly that seed-over-what-you-can't-read behavior. The list just starts
  * empty and the file is only rewritten when the user next edits a binding.
+ * When the backend can't get at the file at all (locked by another program),
+ * the localStorage copy stands in for it, again without writing anything.
  */
 export async function initHotkeys(): Promise<void> {
   let stored: string | null = null;
+  let failed = false;
   try {
     stored = await api.loadHotkeyBindings();
   } catch {
-    // Backend unavailable (unit tests / plain browser) — fall through to the
-    // localStorage copy so the page still works.
+    failed = true;
   }
   if (stored !== null) {
     hotkeys = parseBindings(stored) ?? [];
@@ -76,7 +78,7 @@ export async function initHotkeys(): Promise<void> {
   }
   const legacy = loadJson<Hotkey[] | null>(KEY, null);
   hotkeys = legacy ?? [{ id: freshId(), mod: "ctrl-alt", key: "B", action: "bypass" }];
-  persist();
+  if (!failed) persist();
 }
 
 /** Write the list to hotkeys.json (source of truth) + localStorage (backup). */

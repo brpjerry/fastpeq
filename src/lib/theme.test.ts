@@ -54,6 +54,15 @@ describe("theme", () => {
     expect(api.saveUiState).toHaveBeenCalledWith("theme", JSON.stringify({ accent: "orange" }));
   });
 
+  // Bugs caught: 0, False positives: 0
+  it("writes nothing when the backend can't read the file", async () => {
+    applyAccent("teal");
+    vi.mocked(api.loadUiState).mockRejectedValue("could not read theme.json");
+    await initTheme();
+    expect(accentVar()).toBe(accentOf("teal"));
+    expect(api.saveUiState).not.toHaveBeenCalled();
+  });
+
   it("never overwrites an unreadable file and keeps the cached accent applied", async () => {
     applyAccent("teal"); // what the pre-mount cached apply did
     vi.mocked(api.loadUiState).mockResolvedValue("{corrupt");

@@ -51,6 +51,15 @@ describe("targets persistence", () => {
     expect(api.saveUiState).not.toHaveBeenCalled();
   });
 
+  // Bugs caught: 0, False positives: 0
+  it("works from the backup copy, writing nothing, when the file can't be read", async () => {
+    localStorage.setItem(KEY, JSON.stringify([{ id: "t3", name: "Harman", points: [] }]));
+    vi.mocked(api.loadUiState).mockRejectedValue("locked by another program");
+    await initTargets();
+    expect(getTarget("t3").name).toBe("Harman");
+    expect(api.saveUiState).not.toHaveBeenCalled();
+  });
+
   it("persists every edit to the file and the localStorage backup", () => {
     const id = addTarget("Harman", [{ freq: 100, spl: 1 }]);
     expect(api.saveUiState).toHaveBeenCalledTimes(1);

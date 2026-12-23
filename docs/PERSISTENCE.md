@@ -16,12 +16,21 @@ rules it follows. Current as of v0.5.0.
   ([writer.rs](../crates/fastpeq-core/src/apo/writer.rs)): a uniquely-named
   sibling temp file, then a rename over the target. This matters doubly for
   the live `config.txt`, which Equalizer APO hot-reloads the instant it
-  changes — a half-written file would be read mid-save.
+  changes — a half-written file would be read mid-save. The temp file is also
+  flushed to disk before the rename, so a power loss can't leave a damaged
+  file — except by the `_live` variants, for the two files rewritten many times
+  a second while a control is dragged: `config.txt` and `.tone.json`.
 - **Never seed-overwrite unreadable data.** When a store's file exists but
   can't be parsed, the store starts from defaults and the file is left alone
   (it may be recoverable by hand); it's only rewritten on the user's next
   edit. The old localStorage store was once wiped by exactly the opposite
-  behavior.
+  behavior. A file that can't be read at all (locked by another program) is
+  an error, never "no file".
+- **Damaged JSON is kept.** `settings.json`, the UI state files,
+  `.categories.json` and `.variants.json` read as defaults when they don't
+  parse. The next change first renames the damaged file to `<name>.damaged-<n>`
+  ([json_file.rs](../crates/fastpeq-core/src/json_file.rs)); a file that can't
+  be read makes the change fail instead.
 - **Provenance over inference.** Which preset is active is *recorded* (a stamp
   in `config.txt`), not re-derived from content equivalence, so Auto Preamp
   rewrites and hardware offload can't confuse it.
@@ -90,7 +99,9 @@ entry.
    backend file — **before** the first data `reload()`, so panels don't render
    defaults and then flip.
 2. File exists and parses → it is authoritative; nothing is written back.
-3. File exists but is unreadable / wrong shape → defaults, **no write**.
+3. File exists but is damaged / wrong shape → defaults (the theme keeps its
+   cached accent), **no write**. The backend can't read it at all → the
+   localStorage backup, **no write**.
 4. No file → one-time migration from localStorage (the whole-doc backup key
    first, then the pre-file per-pref legacy keys), then persisted.
 5. Every subsequent edit writes the file (source of truth) *and* the

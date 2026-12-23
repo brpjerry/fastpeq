@@ -68,6 +68,16 @@ describe("hotkeys persistence", () => {
     expect(api.saveHotkeyBindings).not.toHaveBeenCalled();
   });
 
+  // Bugs caught: 0, False positives: 0
+  it("works from the backup copy, writing nothing, when the file can't be read", async () => {
+    const backup: Hotkey[] = [{ id: "h3", mod: "ctrl-alt", key: "9", action: "bypass" }];
+    localStorage.setItem(KEY, JSON.stringify(backup));
+    vi.mocked(api.loadHotkeyBindings).mockRejectedValue("locked by another program");
+    await initHotkeys();
+    expect(getHotkeys()).toEqual(backup);
+    expect(api.saveHotkeyBindings).not.toHaveBeenCalled();
+  });
+
   it("respects an intentionally emptied list (no re-seed)", async () => {
     vi.mocked(api.loadHotkeyBindings).mockResolvedValue("[]");
     await initHotkeys();

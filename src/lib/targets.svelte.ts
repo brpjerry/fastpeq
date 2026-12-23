@@ -49,18 +49,18 @@ function parseTargets(json: string): Target[] | null {
  */
 export async function initTargets(): Promise<void> {
   let stored: string | null = null;
+  let failed = false;
   try {
     stored = await api.loadUiState(STATE_KEY);
   } catch {
-    // Backend unavailable (unit tests / plain browser) — fall through to the
-    // localStorage copy so the page still works.
+    failed = true; // show the localStorage copy, but write nothing
   }
   if (stored !== null) {
     userTargets = parseTargets(stored) ?? [];
     return;
   }
   userTargets = loadJson<Target[]>(KEY, []);
-  persist();
+  if (!failed) persist();
 }
 
 /** Write the list to targets.json (source of truth) + localStorage (backup). */

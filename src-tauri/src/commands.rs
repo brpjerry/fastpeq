@@ -383,7 +383,7 @@ pub fn set_hotkeys(app: AppHandle, bindings: Vec<crate::hotkeys::Binding>) -> Ve
 /// as `hotkeys.json` in the app data dir — a real file with atomic writes, not
 /// WebView localStorage, so the bindings survive webview profile loss.
 #[tauri::command]
-pub fn load_hotkey_bindings(state: State<'_, AppState>) -> Option<String> {
+pub fn load_hotkey_bindings(state: State<'_, AppState>) -> Result<Option<String>, String> {
     state.hotkey_bindings()
 }
 

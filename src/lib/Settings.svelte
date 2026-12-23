@@ -62,6 +62,7 @@
   } = $props();
 
   let accentId = $state(currentAccentId());
+  let volumeCap = $derived(getToneVolumeCap()); // what the slider shows while dragged
 
   // "Start with Windows". The registry is the source of truth (the user can flip
   // the same entry from Task Manager), so the state is read on mount rather than
@@ -268,10 +269,10 @@
           min="0.05"
           max="1"
           step="0.05"
-          value={getToneVolumeCap()}
-          oninput={(e) => setToneVolumeCap(Number(e.currentTarget.value))}
+          bind:value={volumeCap}
+          onchange={() => setToneVolumeCap(volumeCap)}
         />
-        <span class="cap-val">{Math.round(getToneVolumeCap() * 100)}%</span>
+        <span class="cap-val">{Math.round(volumeCap * 100)}%</span>
       </div>
     </section>
     <section class="settings-section">

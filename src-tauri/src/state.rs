@@ -4,6 +4,7 @@
 
 use crate::audio;
 use fastpeq_core::apo::{device as apo_device, env};
+use fastpeq_core::json_file::{read_json, write_json, write_json_text};
 use fastpeq_core::{
     Category, Config, ImportReport, Manager as CoreManager, OffloadMode, PresetStore, Tone,
     offload, provenance,
@@ -159,18 +160,14 @@ fn validate_ui_state(key: &str, json: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn load_settings(data_dir: &Path) -> Settings {
-    match std::fs::read_to_string(settings_path(data_dir)) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
-        Err(_) => Settings::default(),
-    }
-}
-
-fn save_settings(data_dir: &Path, settings: &Settings) -> std::io::Result<()> {
-    let text = serde_json::to_string_pretty(settings).unwrap_or_else(|_| "{}".to_string());
-    // Atomic write (temp file + rename), like every other file the app persists,
-    // so a crash mid-write can't leave a truncated settings.json.
-    fastpeq_core::apo::write_text_atomic(&settings_path(data_dir), &text)
+/// Change the saved settings. Fails, leaving the file as it is, when it exists
+/// but can't be read: saving over it would drop the settings not being changed.
+fn update_settings(data_dir: &Path, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    let path = settings_path(data_dir);
+    let mut settings: Settings =
+        read_json(&path).map_err(|e| format!("could not read settings.json: {e}"))?;
+    change(&mut settings);
+    write_json(&path, &settings).map_err(|e| e.to_string())
 }
 
 /// Cached active preset. `Unknown` forces a disk re-derive on the next read; the
@@ -317,7 +314,8 @@ impl AppState {
             }
             None => app.path().app_data_dir()?,
         };
-        let settings = load_settings(&data_dir);
+        // Unreadable means defaults for this run; the file itself stays.
+        let settings: Settings = read_json(&settings_path(&data_dir)).unwrap_or_default();
         let presets_dir = settings
             .presets_dir
             .clone()
@@ -539,9 +537,9 @@ impl AppState {
     /// manager on it. Persist-first, like [`set_offload_mode`](Self::set_offload_mode):
     /// a failed settings write leaves the running state untouched.
     fn update_presets_dir(&self, dir: Option<PathBuf>) -> Result<(), String> {
-        let mut settings = load_settings(&self.data_dir);
-        settings.presets_dir = dir.as_ref().map(|d| d.to_string_lossy().into_owned());
-        save_settings(&self.data_dir, &settings).map_err(|e| e.to_string())?;
+        update_settings(&self.data_dir, |settings| {
+            settings.presets_dir = dir.as_ref().map(|d| d.to_string_lossy().into_owned());
+        })?;
         let dir = dir.unwrap_or_else(|| self.default_presets_dir());
         let mut inner = self.inner.lock().unwrap();
         // A new folder doesn't change what is playing (or bypassed), so what we
@@ -914,9 +912,9 @@ impl AppState {
     pub fn set_offload_mode(&self, mode: OffloadMode) -> Result<(), String> {
         // Persist first: if the settings write fails, the in-memory mode stays
         // untouched, so the UI never shows a mode that won't survive a restart.
-        let mut settings = load_settings(&self.data_dir);
-        settings.offload_mode = Some(mode);
-        save_settings(&self.data_dir, &settings).map_err(|e| e.to_string())?;
+        update_settings(&self.data_dir, |settings| {
+            settings.offload_mode = Some(mode);
+        })?;
         *self.offload_mode.lock().unwrap() = mode;
 
         // Force the background reconciler to re-evaluate on/off + device next tick.
@@ -1203,8 +1201,8 @@ impl AppState {
 
     /// The persisted hotkey bindings, or `None` when none have been saved yet.
     /// The backend never interprets the document — the frontend owns the schema.
-    pub fn hotkey_bindings(&self) -> Option<String> {
-        self.ui_state("hotkeys").ok().flatten()
+    pub fn hotkey_bindings(&self) -> Result<Option<String>, String> {
+        self.ui_state("hotkeys")
     }
 
     /// Persist the hotkey bindings atomically to `hotkeys.json`.
@@ -1220,13 +1218,19 @@ impl AppState {
 
     // --- UI state documents: opaque JSON owned by the frontend's stores -------
 
-    /// A persisted UI state document, or `None` when it has never been saved.
+    /// A persisted UI state document, or `None` when it has never been saved. A
+    /// file that exists but can't be read is an error, never `None`: the stores
+    /// answer `None` by writing a first version of the file.
     /// Like the hotkey bindings, the backend never interprets the content — it
     /// only rejects keys outside the allowlist. (The one tolerant exception is
     /// the tray's read of the sub-presets switch, `sub_presets_shown`.)
     pub fn ui_state(&self, key: &str) -> Result<Option<String>, String> {
         ui_state_shape(key)?;
-        Ok(std::fs::read_to_string(ui_state_path(&self.data_dir, key)).ok())
+        match std::fs::read_to_string(ui_state_path(&self.data_dir, key)) {
+            Ok(json) => Ok(Some(json)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("could not read {key}.json: {e}")),
+        }
     }
 
     /// Persist a UI state document atomically to `<key>.json`.
@@ -1236,10 +1240,11 @@ impl AppState {
     /// that way once — see [`AppState::set_hotkey_bindings`]). A file in the app
     /// data dir survives that. The content is opaque, but each key's document
     /// must at least have the right top-level JSON type so a confused caller
-    /// can't replace the file with garbage.
+    /// can't replace the file with garbage. A damaged file is kept (see
+    /// [`write_json`]): imported measurements can't be made again from here.
     pub fn set_ui_state(&self, key: &str, json: &str) -> Result<(), String> {
         validate_ui_state(key, json)?;
-        fastpeq_core::apo::write_text_atomic(&ui_state_path(&self.data_dir, key), json)
+        write_json_text::<serde_json::Value>(&ui_state_path(&self.data_dir, key), json)
             .map_err(|e| e.to_string())
     }
 }
@@ -1613,6 +1618,96 @@ mod tests {
         assert!(!state.is_bypassed());
         assert_eq!(live_filters(&state), 1);
         assert_eq!(state.active().as_deref(), Some("HD 600"));
+    }
+
+    // --- Settings files that can't be read ------------------------------------
+
+    // A directory in a file's place stands in for a locked file: it is there,
+    // and reading it fails, on every platform.
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn ui_state_tells_a_missing_file_from_an_unreadable_one() {
+        let dir = TempDir::new("ui-state");
+        let state = app(&dir, OffloadMode::ApoOnly);
+        assert_eq!(state.ui_state("hotkeys"), Ok(None));
+
+        std::fs::create_dir(dir.0.join("hotkeys.json")).unwrap();
+        assert!(state.ui_state("hotkeys").is_err());
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn saving_ui_state_keeps_every_damaged_file() {
+        let dir = TempDir::new("damaged-ui-state");
+        let state = app(&dir, OffloadMode::ApoOnly);
+        let file = |name: &str| std::fs::read(dir.0.join(name)).unwrap();
+        // Cut short, and complete but no longer text.
+        let damaged = [&b"{\"HD 600\": {\"meas"[..], &b"{\"HD \xff\": {}}"[..]];
+        for bytes in damaged {
+            std::fs::write(dir.0.join("preset-view.json"), bytes).unwrap();
+            state.set_ui_state("preset-view", "{}").unwrap();
+            state.set_ui_state("preset-view", "{\"A\":{}}").unwrap();
+        }
+        assert_eq!(file("preset-view.json.damaged-1"), damaged[0]);
+        assert_eq!(file("preset-view.json.damaged-2"), damaged[1]);
+        assert_eq!(file("preset-view.json"), b"{\"A\":{}}");
+        assert!(!dir.0.join("preset-view.json.damaged-3").exists());
+    }
+
+    /// The real thing, which only Windows has: another program holds the file.
+    // Bugs caught: 0, False positives: 0
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_ui_state_file_is_an_error_and_stays_as_it_is() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = TempDir::new("locked-ui-state");
+        let state = app(&dir, OffloadMode::ApoOnly);
+        state.set_ui_state("hotkeys", "[1]").unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.0.join("hotkeys.json"))
+            .unwrap();
+        assert!(state.ui_state("hotkeys").is_err());
+        assert!(state.set_ui_state("hotkeys", "[]").is_err());
+        drop(lock);
+        assert_eq!(state.ui_state("hotkeys"), Ok(Some("[1]".into())));
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn a_settings_change_keeps_a_copy_of_a_damaged_file() {
+        let dir = TempDir::new("damaged-settings");
+        let state = app(&dir, OffloadMode::ApoOnly);
+        // Cut short, as after a power loss, and no longer text.
+        let damaged = b"{\"presets_dir\": \"D:\\\\EQ\xff";
+        std::fs::write(dir.0.join("settings.json"), damaged).unwrap();
+
+        state.set_offload_mode(OffloadMode::FirstX).unwrap();
+        state.set_offload_mode(OffloadMode::LargestChange).unwrap();
+
+        let copies: Vec<_> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains("damaged"))
+            .collect();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(std::fs::read(copies[0].path()).unwrap(), damaged);
+        let saved = std::fs::read_to_string(dir.0.join("settings.json")).unwrap();
+        assert!(saved.contains("largest-change"), "{saved}");
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn a_settings_change_fails_while_the_file_is_unreadable() {
+        let dir = TempDir::new("locked-settings");
+        let state = app(&dir, OffloadMode::ApoOnly);
+        std::fs::create_dir(dir.0.join("settings.json")).unwrap();
+
+        let error = state.set_offload_mode(OffloadMode::FirstX).unwrap_err();
+        assert!(error.contains("could not read"), "{error}");
+        assert_eq!(state.offload_mode(), OffloadMode::ApoOnly);
     }
 
     #[test]

@@ -82,18 +82,18 @@ function legacyPrefs(): Prefs {
  */
 export async function initPrefs(): Promise<void> {
   let stored: string | null = null;
+  let failed = false;
   try {
     stored = await api.loadUiState(STATE_KEY);
   } catch {
-    // Backend unavailable (unit tests / plain browser) — fall through to the
-    // localStorage copy so the page still works.
+    failed = true; // show the localStorage copy, but write nothing
   }
   if (stored !== null) {
     prefs = parsePrefs(stored) ?? {};
     return;
   }
   prefs = loadJson<Prefs | null>(KEY, null) ?? legacyPrefs();
-  persist();
+  if (!failed) persist();
 }
 
 /** Write the document to prefs.json (source of truth) + localStorage (backup). */
