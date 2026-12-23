@@ -150,8 +150,7 @@ Copy: L=R R=L                  ← polarity/swap routing, when enabled
   `# fastpeq:preset=<name>`, an APO-ignored comment recording which preset
   produced the config. Authoritative — the named preset is the active one for as
   long as it exists, whatever the EQ below says. An unsaved edit keeps the stamp
-  and bypass strips it. A config written outside fastpeq has none, so then no
-  preset is active.
+  and bypass strips it. A config without a stamp has no active preset.
 - **Tone overlay** ([tone.rs](../crates/fastpeq-core/src/tone.rs)): fenced by
   sentinel comments so it can be stripped and recomposed without disturbing
   the base EQ; `strip(compose(base, tone)) == base` holds even with L/R swap.
@@ -198,8 +197,10 @@ the offloaded bands + pregain in two tiers:
   is **debounced** (~2 s of quiet), so cycling presets from the tray wears
   the flash once per burst, not once per press.
 
-fastpeq never *reads* state back from the device except the firmware version;
-the app's own files are always the source of truth for what to push.
+fastpeq never *reads* the EQ back from the device; the app's own files are
+always the source of truth for what to push. It only reads the firmware version
+and, on the KA17, the active preset: the EQ goes to that slot if it is USER1–3,
+otherwise fastpeq switches to USER1.
 
 ## Windows startup entry (registry, `HKCU`)
 

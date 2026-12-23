@@ -106,8 +106,8 @@ npx vp fmt                      # apply formatting
 
 Three packages have `npm audit` advisories that no in-range update fixes yet
 and that we accept. All three are dev tooling only. The installers embed only
-the Vite build in `dist/`, and none of these packages ends up in it. Their
-Dependabot alerts are dismissed as tolerable risk. Revisit an entry when
+the Vite build in `dist/`, and none of these packages ends up in it. We treat
+their Dependabot alerts as tolerable risk. Revisit an entry when
 `npm ls minimatch glob css-what` no longer shows the affected version.
 
 - **`minimatch` 10.2.6**: two advisories.
