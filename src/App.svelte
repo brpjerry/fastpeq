@@ -5,7 +5,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import * as api from "./lib/api";
-  import Editor from "./lib/Editor.svelte";
+  import Editor, { type EditorDraft } from "./lib/Editor.svelte";
   import Settings from "./lib/Settings.svelte";
   import HotkeysPage from "./lib/HotkeysPage.svelte";
   import TonePanel from "./lib/TonePanel.svelte";
@@ -225,7 +225,10 @@
     active = act;
     isBypassed = byp;
     tone = tn;
-    if (selected && !presets.includes(selected)) selected = null;
+    if (selected && !presets.includes(selected)) {
+      selected = null;
+      draft = null; // a new preset of that name must not get these changes
+    }
     // A preset that disappeared (deleted or renamed elsewhere) can't be previewed.
     if (previewName && !presets.includes(previewName)) previewName = null;
     // Default the editor to the active preset when nothing is selected
@@ -475,6 +478,14 @@
   }
   const editorSubtitle = $derived(variantSubtitle(selected) ?? null);
   let editor = $state.raw<ReturnType<typeof Editor> | undefined>(undefined); // bind:this
+  // Settings and Hotkeys take the editor's place; its unsaved changes wait here
+  // for it to come back (also while going from one page to the other).
+  let draft = $state.raw<EditorDraft | null>(null);
+  function togglePage(page: "settings" | "hotkeys") {
+    if (editor) draft = editor.takeDraft();
+    showSettings = page === "settings" && !showSettings;
+    showHotkeys = page === "hotkeys" && !showHotkeys;
+  }
 
   // Picking from a row's variant list is the explicit selection: it sticks (the
   // row click and the hotkey load it from now on) and plays right away. The
@@ -715,10 +726,7 @@
       <button
         class="kbd-btn"
         class:on={showHotkeys}
-        onclick={() => {
-          showHotkeys = !showHotkeys;
-          showSettings = false;
-        }}
+        onclick={() => togglePage("hotkeys")}
         aria-label={showHotkeys ? "Back to presets" : "Hotkeys"}
         title={showHotkeys ? "Back to presets" : "Hotkeys"}
       >
@@ -737,10 +745,7 @@
       <button
         class="gear"
         class:on={showSettings}
-        onclick={() => {
-          showSettings = !showSettings;
-          showHotkeys = false;
-        }}
+        onclick={() => togglePage("settings")}
         aria-label={showSettings ? "Back to presets" : "Settings"}
         title={showSettings ? "Back to presets" : "Settings"}
       >
@@ -842,6 +847,7 @@
       <Editor
         bind:this={editor}
         name={selected}
+        bind:draft
         subtitle={editorSubtitle}
         {tone}
         bypassed={isBypassed}
