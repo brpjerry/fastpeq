@@ -122,9 +122,9 @@ mod overlay {
         let hwnd = window
             .hwnd()
             .map_err(|e| format!("OSD HWND unavailable: {e}"))?;
-        // Tauri's HWND comes from the `windows` crate it links against; rewrap
-        // the raw handle in our generated HWND.
-        let hwnd = HWND(hwnd.0);
+        // Tauri's HWND comes from the `windows` crate it links against; ours is
+        // the plain handle type from the generated bindings.
+        let hwnd: HWND = hwnd.0.cast();
         make_noactivate(window);
 
         // SAFETY: `hwnd` remains live for this command. COM objects and GUIDs do
@@ -148,11 +148,12 @@ mod overlay {
                     // foreground window is necessarily on the active desktop, so
                     // capture its id before the OSD can affect window-manager state.
                     let fg = GetForegroundWindow();
-                    if fg.0.is_null() {
+                    if fg.is_null() {
                         return Err("no foreground window for current desktop".into());
                     }
-                    let desktop = vdm
-                        .GetWindowDesktopId(fg)
+                    let mut desktop = GUID::zeroed();
+                    vdm.GetWindowDesktopId(fg, &mut desktop)
+                        .ok()
                         .map_err(|e| format!("current desktop id unavailable: {e}"))?;
                     if desktop == GUID::zeroed() {
                         return Err("current desktop id was empty".into());
