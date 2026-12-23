@@ -104,11 +104,13 @@ npx vp fmt                      # apply formatting
 
 ### Accepted npm advisories
 
-Three packages have `npm audit` advisories that no in-range update fixes yet
-and that we accept. All three are dev tooling only. The installers embed only
+Five packages have `npm audit` advisories that no in-range update fixes yet
+and that we accept. All of them are dev tooling only. The installers embed only
 the Vite build in `dist/`, and none of these packages ends up in it. We treat
 their Dependabot alerts as tolerable risk. Revisit an entry when
-`npm ls minimatch glob css-what` no longer shows the affected version.
+`npm ls minimatch glob css-what parse5 domutils` no longer shows the affected
+version. `npm audit` also lists the packages that depend on these five; they
+have no advisories of their own.
 
 - **`minimatch` 10.2.6**: two advisories.
   - Before 11.0.1, a crafted glob pattern can blow up preprocessing time
@@ -123,27 +125,20 @@ their Dependabot alerts as tolerable risk. Revisit an entry when
   the `specs` glob in `e2e/wdio.conf.js`. webdriverio uses archiver only to zip
   browser extensions with `append()`, so readdir-glob never runs. Nothing in
   this chain calls `escape()`: mocha calls `minimatch()` directly, readdir-glob
-  doesn't use it, and glob 13.0.6 only re-exports it.
+  doesn't use it, and glob 13 only re-exports it.
   Don't add an `overrides` entry to force minimatch 11. glob 13's entry point
   is a bundle with its own copy of minimatch inlined, so an override would hide
   the alert but leave the code in place. mocha and readdir-glob also both
   declare `^10`.
-- **`glob` 13.0.6**: three advisories.
-  - In 9.0.0–14.0.1, an aborted walk keeps reading directories
-    ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)).
-  - Before 14.0.6, `ignore` patterns skip the brace-expansion limit that
-    normal patterns get
-    ([GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c)).
-  - Before 14.0.6, an absolute `ignore` pattern is silently dropped when
-    `root`/`cwd` contains braces
-    ([GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)).
+- **`glob` 13.0.7**: one advisory. From 13.0.5 and before 14.0.6, `ignore`
+  patterns skip the brace-expansion limit that normal patterns get
+  ([GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c)).
 
   It comes in through `mocha` (from `@wdio/mocha-framework`), whose CLI file
   lookup (`lib/cli/lookup-files.js`) calls `glob.sync()` with no `ignore`
-  option and no `AbortSignal`. wdio hands mocha the spec files with
-  `mocha.addFile()`, so that lookup does not even run. mocha 12.0.3 is the
-  latest release and declares `glob` `^13`. The `glob` 14.0.7 that
-  `@wdio/config` uses is past all three fixes.
+  option. wdio hands mocha the spec files with `mocha.addFile()`, so that lookup
+  does not even run. mocha 12.0.3 is the latest release and declares `glob`
+  `^13`. The `glob` 14.0.7 that `@wdio/config` uses has the fix.
 - **`css-what` 6.2.2**: three advisories, all fixed in 8.1.0.
   - Parsing a selector and writing it back with `stringify()` can let CSS out of
     the selector
@@ -157,6 +152,35 @@ their Dependabot alerts as tolerable risk. Revisit an entry when
   depends on (from `webdriverio` → `cheerio`), which both declare `^6.1.0`.
   webdriverio loads cheerio only in `getHTML()`, which our specs don't call, and
   passes it selectors of its own. Neither package calls `stringify()`.
+- **`parse5` 7.3.0**: one advisory. Before 8.1.1, two consecutive low
+  surrogates in the parsed HTML make the parser throw, which can crash the
+  process
+  ([GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84)).
+
+  It comes in through `webdriverio` → `cheerio` 1.2.0, the latest release, which
+  needs parse5 7, and so do the two parse5 adapters it uses. Only `getHTML()`
+  loads cheerio (see `css-what`), and it would parse nothing but our own app's
+  page. This entry can go once cheerio moves to parse5 8.1.1 or newer.
+- **`domutils` 3.2.2**: six advisories, all fixed in 4.1.0.
+  - Deeply nested or very wide documents take quadratic time in
+    `removeSubsets()`
+    ([GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf)),
+    in `find()` and `findAll()`
+    ([GHSA-qx47-vpjg-465w](https://github.com/advisories/GHSA-qx47-vpjg-465w))
+    and when comparing node positions
+    ([GHSA-pvqx-4ghw-x6gp](https://github.com/advisories/GHSA-pvqx-4ghw-x6gp)).
+  - Deeply nested documents overflow the stack during text extraction
+    ([GHSA-f3vc-4w2g-4762](https://github.com/advisories/GHSA-f3vc-4w2g-4762))
+    and in `findOne()`, `existsOne()` and `getElementById()`
+    ([GHSA-5pwf-qwq7-cwxj](https://github.com/advisories/GHSA-5pwf-qwq7-cwxj)).
+  - Nested feed items multiply the media objects `getFeed()` returns
+    ([GHSA-67qx-9g9r-35qr](https://github.com/advisories/GHSA-67qx-9g9r-35qr)).
+
+  It comes in through `webdriverio` → `cheerio` and three packages cheerio
+  depends on (`cheerio-select`, `css-select` 5 and `htmlparser2` 10), which all
+  declare `^3`. As with `parse5`, nothing loads it because our specs don't call
+  `getHTML()`. This entry can go once cheerio and those packages move to
+  domutils 4.1.0 or newer.
 
 ## Releasing
 
@@ -169,6 +193,17 @@ npm run bump-version -- 0.9.0
 
 AI assistants: use this command for every version bump rather than editing
 individual manifest or lockfile version fields.
+
+Before you tag a release, run the end-to-end tests on the commit you are about to
+tag and wait for them to pass: **Actions → E2E → Run workflow** on `main`, or
+
+```sh
+gh workflow run e2e.yml --ref main
+```
+
+They drive the real app and take several minutes, so they only run when started
+by hand. Neither CI nor the release workflow runs them or checks that they ran.
+See [`e2e/README.md`](e2e/README.md).
 
 ### Vendored WiX template
 
