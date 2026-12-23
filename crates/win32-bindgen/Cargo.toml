@@ -11,7 +11,8 @@ publish = false
 # leaves the old `win32.rs` unable to compile, the generator still builds, so it
 # can write the fixed file.
 #
-# Keep `windows-bindgen` on the same version as `windows-core` in
-# src-tauri/Cargo.toml (Dependabot's `windows-rs` group bumps them together).
+# `windows-bindgen` must generate code for the `windows-core` version in
+# src-tauri/Cargo.toml, which can have a different version number. The comment
+# there says how to check; Dependabot's `windows-rs` group bumps them together.
 [dev-dependencies]
-windows-bindgen = "0.100"
+windows-bindgen = "0.104"
