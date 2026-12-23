@@ -6,21 +6,21 @@
 //
 // Prerequisites (see e2e/README.md):
 //   - cargo install tauri-driver
-//   - msedgedriver matching the installed WebView2 runtime, at
-//     e2e/drivers/msedgedriver.exe (or set MSEDGEDRIVER)
 //   - a debug build: npm run build && cargo build -p fastpeq
 import { browser } from "@wdio/globals";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { allowDebuggingOnRunner, ensureDriver } from "./helpers/driver.js";
 import { DATA_DIR, seed } from "./helpers/seed.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const application = path.resolve(__dirname, "..", "target", "debug", "fastpeq.exe");
 const tauriDriverBin = path.resolve(os.homedir(), ".cargo", "bin", "tauri-driver.exe");
+// Kept in step with the WebView2 runtime by onPrepare, unless MSEDGEDRIVER names one.
 const nativeDriver =
   process.env.MSEDGEDRIVER || path.resolve(__dirname, "drivers", "msedgedriver.exe");
 
@@ -32,19 +32,6 @@ const nativeDriver =
 const WEBVIEW_DIR = path.join(DATA_DIR, "webview");
 
 let tauriDriver;
-
-// msedgedriver asks the app for a debugging port through a WEBVIEW2_* environment
-// variable. WebView2 ignores those when the app runs elevated, as everything does
-// on GitHub's Windows runners, and no session ever starts ("DevToolsActivePort file
-// doesn't exist"). The machine-wide policy still counts there, so set the same flag
-// through it. Only on a runner: on a real PC it would stay behind for the installed app.
-// https://learn.microsoft.com/microsoft-edge/webview2/concepts/security#for-an-elevated-host-app-use-appropriate-override-flags
-function allowDebuggingOnRunner() {
-  if (!process.env.GITHUB_ACTIONS) return;
-  const policy = "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
-  const flag = "--remote-debugging-port=0"; // 0: any free port, written to DevToolsActivePort
-  execFileSync("reg", ["add", policy, "/v", path.basename(application), "/d", flag, "/f"]);
-}
 
 export const config = {
   hostname: "127.0.0.1",
@@ -66,18 +53,14 @@ export const config = {
   logLevel: "warn",
 
   // Fail fast with actionable messages, then seed a fresh library before launch.
-  onPrepare() {
+  async onPrepare() {
     if (!fs.existsSync(application)) {
       throw new Error(
         `Debug app missing at ${application}. Build it first: npm run build && cargo build -p fastpeq`,
       );
     }
-    if (!fs.existsSync(nativeDriver)) {
-      throw new Error(
-        `msedgedriver not found at ${nativeDriver}. Set MSEDGEDRIVER or drop a build matching the WebView2 runtime there (see e2e/README.md).`,
-      );
-    }
-    allowDebuggingOnRunner();
+    if (!process.env.MSEDGEDRIVER) await ensureDriver(nativeDriver);
+    allowDebuggingOnRunner(path.basename(application));
     seed();
     fs.mkdirSync(WEBVIEW_DIR, { recursive: true }); // seed() wiped DATA_DIR
   },
