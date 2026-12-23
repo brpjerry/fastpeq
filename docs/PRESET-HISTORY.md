@@ -87,8 +87,10 @@ general mechanism.
   `Device:` …) are all kept verbatim through the parse/serialize round-trip —
   normalization strips only what is audibly and semantically inert.
 - **Name:** `<unix-millis>-<op>.txt`, e.g. `1783300512345-save.txt`.
-  Numerically sortable, self-describing, no index file to corrupt. If a
-  millisecond collides (two ops in one ms), bump until unique.
+  Numerically sortable, self-describing, no index file to corrupt. The time is
+  at least one millisecond after the newest existing revision's: two ops in one
+  ms stay distinct, and a new revision is the newest even if the clock was set
+  back in between (otherwise pruning would take it first).
 - **`op` records what displaced the content:**
   - `save` — overwritten by a Save (or by "Save current" capture over an
     existing name).
@@ -128,6 +130,7 @@ All in `Manager` (crates/fastpeq-core), the same layer that keeps
 | --- | --- |
 | `save_preset` over an existing file | Record the prior content (normalized) as `save` — **skipped when its normalized form matches the new content** (no snapshot spam from re-saves), and any older revision it duplicates is removed (uniqueness invariant above). |
 | `save_preset`, file absent | Nothing (imports and new presets have no prior state). |
+| `save_preset` or `restore_revision` over a file that can't be read as text (another encoding, locked) | It has no normal form to record, so its exact bytes are copied to `.history/.deleted/<name>/` before the write — the selected sub-preset's file, which is written along, likewise. If a copy can't be made, the operation fails and both files stay as they are (a copy already made of the other one stays in the archive). A sub-preset's file that is still readable is recorded in the preset's place. |
 | `delete_preset` | Record the prior content (normalized) as `delete`, then move the exact preset file into `.history/.deleted/<name>/` (collision-safe, so repeated deletions retain every source file). |
 | `restore_preset` (undo a delete) | Move the exact file back, and its variants. Only if the file is gone from the archive is the `delete` revision restored in its place (master preamp recomputed, no-op filters gone). The `delete` revision is removed: it matches the live preset again (invariant 2). |
 | `rename_preset` | Rename `.history/<from>/` → `.history/<to>/` (merge file-by-file if the target dir exists — e.g. renaming onto a previously-deleted name). No snapshot; content didn't change. |
@@ -179,7 +182,8 @@ pub fn normalize(config: &Config) -> Config;
 (parsed, for the preview ghost). History failures on the record path should
 be **non-fatal to the user's operation** (log-and-continue): a save must
 never fail because a snapshot couldn't be written — the snapshot is the
-safety net, not the payload.
+safety net, not the payload. The exception is a file that can't be read: what
+is in it is unknown, so it is never overwritten without its copy.
 
 ### IPC surface
 
@@ -273,8 +277,9 @@ and everything built on it (the history preview in Phase 4):
   remains for the saved-version A/B compare.
 - **Restore** loads the revision into the editor as an *unsaved* edit — it
   plays live and lights Save, but nothing reaches the preset file until Save
-  is clicked (and Ctrl+Z can take it back). The master preamp is recomputed,
-  not replayed. (Undo-delete is no such restore: the backend's
+  is clicked (and Ctrl+Z can take it back, unless the preset's own file could
+  not be read: there is nothing to go back to then). The master preamp is
+  recomputed, not replayed. (Undo-delete is no such restore: the backend's
   `restore_preset` puts the deleted file itself back.) While previewing,
   editing is locked — same `comparing`-style lock the editor already has.
 
@@ -309,6 +314,8 @@ Retention setting, "Clear history", disk-usage line in Settings; maybe
 - **Restore over unsaved current:** current content is snapshotted as
   `restore` first, so nothing is lost.
 - **ms collision:** two records in the same millisecond get distinct ids.
+- **Clock set back:** with every existing revision dated later than now, a new
+  one still sorts first and survives the prune.
 - **History write failure is non-fatal:** save/delete still succeed.
 - Integration flows in `tests/storage.rs` style; frontend toast/undo tests
   beside `App.test.ts`; manual cases added to `TEST_PLAN.md`.
