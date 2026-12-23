@@ -111,11 +111,11 @@ paths, not broad coverage.
 > **Status:** all 5 smokes pass on CI (the `E2E` workflow). Harness under
 > [`e2e/`](../../e2e/) (`wdio.conf.js`, `helpers/seed.js`, `specs/smoke.e2e.js`),
 > wired as `npm run e2e` and a manual-dispatch CI job
-> (`.github/workflows/e2e.yml`). The CI job installs `tauri-driver` + a
-> WebView2-matched `msedgedriver`, builds the app with the frontend **embedded**
-> (`tauri build --debug --no-bundle` — a raw `cargo build` loads the dev-server
-> URL), and runs the suite. It stays manual: run it before each release (see
-> "Releasing" in the main README).
+> (`.github/workflows/e2e.yml`). The CI job installs `tauri-driver`, builds the
+> app with the frontend **embedded** (`tauri build --debug --no-bundle` — a raw
+> `cargo build` loads the dev-server URL), and runs the suite, which downloads
+> the `msedgedriver` that matches WebView2. It stays manual: run it before each
+> release (see "Releasing" in the main README).
 
 ### Tooling to add
 - `cargo install tauri-driver` (a dev/CI binary, not a `Cargo.toml` dep).
@@ -152,9 +152,9 @@ to manual smoke tests.
 ## CI integration
 - **Layer 1** folds into the existing `npm test` step in `.github/workflows/ci.yml`
   (vitest runs both the node and happy-dom files) — no new job.
-- **Layer 2** becomes its own job (slower, possibly flaky): Windows runner,
-  steps to install `msedgedriver` + `cargo install tauri-driver` + build the app
-  + run WDIO. It is started by hand before each release.
+- **Layer 2** is its own job (slower, possibly flaky): Windows runner, steps to
+  `cargo install tauri-driver` + build the app + run WDIO, which downloads the
+  matching `msedgedriver`. It is started by hand before each release.
 
 ---
 
