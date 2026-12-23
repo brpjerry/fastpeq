@@ -33,7 +33,6 @@ vi.mock("./api", () => ({
   saveUiState: vi.fn(() => Promise.resolve()),
   presetHistory: vi.fn(() => Promise.resolve([])),
   getRevision: vi.fn(),
-  restoreRevision: vi.fn(() => Promise.resolve()),
   setRevisionTag: vi.fn(() => Promise.resolve()),
   deleteRevision: vi.fn(() => Promise.resolve()),
 }));
@@ -1395,7 +1394,6 @@ describe("Editor history browser", () => {
   it("Restore loads the revision as an unsaved edit; only Save persists it", async () => {
     vi.mocked(api.presetHistory).mockResolvedValue([REV]);
     vi.mocked(api.getRevision).mockResolvedValue(cfg(0, [[500, 6, 1]]));
-    vi.mocked(api.restoreRevision).mockClear();
     vi.mocked(api.savePreset).mockClear();
     const { container } = renderEditor(cfg(0, [[3000, 6, 1]]));
     await waitFor(() => expect(bandCount(container)).toBe(1));
@@ -1408,7 +1406,6 @@ describe("Editor history browser", () => {
     // Nothing was written: no backend restore, no save — the revision landed
     // in the editor as a dirty live edit instead.
     await waitFor(() => expect(api.applyLive).toHaveBeenCalled());
-    expect(api.restoreRevision).not.toHaveBeenCalled();
     expect(api.savePreset).not.toHaveBeenCalled();
     const live = vi.mocked(api.applyLive).mock.calls.at(-1)![0] as Config;
     const filt = live.lines.find((l) => l.kind === "Filter");

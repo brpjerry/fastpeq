@@ -772,9 +772,8 @@ impl AppState {
         Ok(())
     }
 
-    /// Delete a preset. Returns the undo handles for the frontend's toast: the
-    /// id of its `delete` history revision (`None` when nothing could be
-    /// snapshotted — no Undo is offered then) and its parked variants, if any.
+    /// Delete a preset. Returns the undo handles for the frontend's toast, which
+    /// hands them to [`restore_preset`](Self::restore_preset).
     pub fn delete(&self, name: &str) -> Result<fastpeq_core::DeleteReceipt, String> {
         let receipt = self
             .manager()
@@ -792,11 +791,14 @@ impl AppState {
         Ok(())
     }
 
-    /// Restore a history revision into the preset file (undo-delete, or the
-    /// history browser's Restore).
-    pub fn restore_revision(&self, name: &str, id: &str) -> Result<(), String> {
+    /// Undo a preset delete: its exact file and its variants come back.
+    pub fn restore_preset(
+        &self,
+        name: &str,
+        receipt: &fastpeq_core::DeleteReceipt,
+    ) -> Result<(), String> {
         self.manager()
-            .restore_revision(name, id)
+            .restore_preset(name, receipt)
             .map_err(|e| e.to_string())?;
         self.invalidate_active(); // the restored preset may (re)match the live stamp
         Ok(())
@@ -1161,13 +1163,6 @@ impl AppState {
     pub fn rename_variant(&self, name: &str, from: &str, to: &str) -> Result<(), String> {
         self.manager()
             .rename_variant(name, from, to)
-            .map_err(|e| e.to_string())
-    }
-
-    /// Undo-delete's second half: bring a deleted preset's parked variants back.
-    pub fn restore_variants(&self, name: &str, archive: &str) -> Result<(), String> {
-        self.manager()
-            .restore_variants(name, archive)
             .map_err(|e| e.to_string())
     }
 

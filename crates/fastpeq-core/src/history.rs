@@ -55,7 +55,8 @@ const VARIANTS_ARCHIVE_PREFIX: &str = ".variants-";
 pub enum RevisionOp {
     /// Overwritten by a Save (or a capture over an existing name).
     Save,
-    /// The preset was deleted; this snapshot *is* the undo-delete.
+    /// The preset or one of its variants was deleted. Undo brings back the exact
+    /// file, and for a preset falls back to this snapshot if that is gone.
     Delete,
     /// Overwritten by restoring an older revision.
     Restore,

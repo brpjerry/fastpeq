@@ -14,22 +14,24 @@ export const bypassed = () => invoke<boolean>("bypassed");
 export const captureCurrent = (name: string) => invoke<void>("capture_current", { name });
 /** A deleted preset's variants, parked in the history archive (see DeleteReceipt). */
 export interface ArchivedVariants {
-  /** The handle restoreVariants takes. */
   archive: string;
-  /** The variant that was selected at delete time, to re-select on undo. */
+  /** The variant that was selected at delete time. */
   selected: string | null;
 }
-/** What deletePreset set aside — the undo handles. `revision` is `null` when
- *  nothing could be snapshotted (offer no Undo then). */
+/** What deletePreset set aside, for restorePreset. */
 export interface DeleteReceipt {
+  /** The preset's exact file, in the archive; `null` when there was none. */
+  file: string | null;
+  /** Its history revision, for when that file is gone; `null` when nothing could
+   *  be snapshotted. */
   revision: string | null;
   variants: ArchivedVariants | null;
 }
 /** Delete a preset (and park its variants). Resolves to the undo receipt. */
 export const deletePreset = (name: string) => invoke<DeleteReceipt>("delete_preset", { name });
-/** Restore a preset-history revision into the preset file (undo-delete). */
-export const restoreRevision = (name: string, id: string) =>
-  invoke<void>("restore_revision", { name, id });
+/** Undo a preset delete: its file and its variants, with the one selected. */
+export const restorePreset = (name: string, receipt: DeleteReceipt) =>
+  invoke<void>("restore_preset", { name, receipt });
 /** What displaced a history revision's content. */
 export type RevisionOp = "save" | "delete" | "restore";
 /** One preset-history revision (normalized snapshot), newest first from the list. */
@@ -83,9 +85,6 @@ export const restoreVariant = (name: string, variant: string, handle: string) =>
   invoke<void>("restore_variant", { name, variant, handle });
 export const renameVariant = (name: string, from: string, to: string) =>
   invoke<void>("rename_variant", { name, from, to });
-/** Undo-delete's second half: bring a deleted preset's parked variants back. */
-export const restoreVariants = (name: string, archive: string) =>
-  invoke<void>("restore_variants", { name, archive });
 
 export const getPreset = (name: string) => invoke<Config>("get_preset", { name });
 export const savePreset = (name: string, config: Config) =>
