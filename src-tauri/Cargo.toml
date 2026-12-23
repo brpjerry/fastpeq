@@ -43,4 +43,4 @@ fastpeq-hw = { path = "../crates/fastpeq-hw" }
 # bumping both, regenerate with
 # `FASTPEQ_BLESS_BINDINGS=1 cargo test -p fastpeq-win32-bindgen`.
 [target.'cfg(windows)'.dependencies]
-windows-core = "0.100"
+windows-core = "0.101"
