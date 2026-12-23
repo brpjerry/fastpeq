@@ -650,6 +650,9 @@
     }
     guard(async () => {
       await api.renamePreset(from, to);
+      // `to` may be the name of a preset deleted a moment ago, whose Undo toast
+      // still owes it a cleanup: settle that before this preset's data moves in.
+      showToast(null);
       renamePresetView(from, to);
       if (expandedPresets.delete(from)) expandedPresets.add(to); // its list stays open
       renameHotkeyPreset(from, to); // bindings key off the name — keep them pointed at it
