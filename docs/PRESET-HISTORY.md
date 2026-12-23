@@ -87,8 +87,10 @@ general mechanism.
   `Device:` …) are all kept verbatim through the parse/serialize round-trip —
   normalization strips only what is audibly and semantically inert.
 - **Name:** `<unix-millis>-<op>.txt`, e.g. `1783300512345-save.txt`.
-  Numerically sortable, self-describing, no index file to corrupt. If a
-  millisecond collides (two ops in one ms), bump until unique.
+  Numerically sortable, self-describing, no index file to corrupt. The time is
+  at least one millisecond after the newest existing revision's: two ops in one
+  ms stay distinct, and a new revision is the newest even if the clock was set
+  back in between (otherwise pruning would take it first).
 - **`op` records what displaced the content:**
   - `save` — overwritten by a Save (or by "Save current" capture over an
     existing name).
@@ -308,6 +310,8 @@ Retention setting, "Clear history", disk-usage line in Settings; maybe
 - **Restore over unsaved current:** current content is snapshotted as
   `restore` first, so nothing is lost.
 - **ms collision:** two records in the same millisecond get distinct ids.
+- **Clock set back:** with every existing revision dated later than now, a new
+  one still sorts first and survives the prune.
 - **History write failure is non-fatal:** save/delete still succeed.
 - Integration flows in `tests/storage.rs` style; frontend toast/undo tests
   beside `App.test.ts`; manual cases added to `TEST_PLAN.md`.
