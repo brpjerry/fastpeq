@@ -50,8 +50,9 @@ no restart, no process churn.
   the association by device name (including case, spacing, and instance-number changes).
   Ambiguous or missing matches leave the saved association unchanged.
 - **Hardware EQ offload** — send a preset's first bands to a supported DAC/amp that runs
-  parametric EQ in hardware (currently the **Moondrop DHA15**); overflow bands stay in Equalizer
-  APO. The hardware EQ persists in the device and keeps working even when fastpeq is closed.
+  parametric EQ in hardware (currently the **Moondrop DHA15**, **Tanchjim Space Pro** and
+  **FiiO KA17**); overflow bands stay in Equalizer APO. The hardware EQ persists in the device
+  and keeps working even when fastpeq is closed.
 - **Start with Windows** — an optional startup entry (Task Manager's *Startup apps*) that
   brings fastpeq up minimized to the tray at login, so your preset is in place before you
   play anything.
@@ -103,11 +104,11 @@ npx vp fmt                      # apply formatting
 
 ### Accepted npm advisories
 
-`npm audit` reports advisories against three packages that no in-range update
-fixes yet. All three are dev tooling only. The installers embed only the Vite
-build in `dist/`, and none of these packages ends up in it. Their Dependabot
-alerts are dismissed as tolerable risk. Revisit an entry when
-`npm ls minimatch glob deepmerge` no longer shows the affected version.
+Three packages have `npm audit` advisories that no in-range update fixes yet
+and that we accept. All three are dev tooling only. The installers embed only
+the Vite build in `dist/`, and none of these packages ends up in it. We treat
+their Dependabot alerts as tolerable risk. Revisit an entry when
+`npm ls minimatch glob css-what` no longer shows the affected version.
 
 - **`minimatch` 10.2.6**: two advisories.
   - Before 11.0.1, a crafted glob pattern can blow up preprocessing time
@@ -143,13 +144,19 @@ alerts are dismissed as tolerable risk. Revisit an entry when
   `mocha.addFile()`, so that lookup does not even run. mocha 12.0.3 is the
   latest release and declares `glob` `^13`. The `glob` 14.0.7 that
   `@wdio/config` uses is past all three fixes.
-- **`deepmerge` ≤ 4.3.1**: a crafted source object can poison the merged
-  result's prototype
-  ([GHSA-gcqx-w48m-w2h4](https://github.com/advisories/GHSA-gcqx-w48m-w2h4)).
-  `@sveltejs/vite-plugin-svelte` uses it at build time to merge its defaults
-  with `svelte.config.js` and the inline plugin options. All of those are
-  written in this repo. There is no fixed release, and the latest plugin still
-  depends on it.
+- **`css-what` 6.2.2**: three advisories, all fixed in 8.1.0.
+  - Parsing a selector and writing it back with `stringify()` can let CSS out of
+    the selector
+    ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4)).
+  - A selector nested thousands of levels deep overflows the stack in `parse()`
+    ([GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942))
+    and in `stringify()`
+    ([GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff)).
+
+  It comes in through the E2E stack: `cheerio-select` and the `css-select` 5 it
+  depends on (from `webdriverio` → `cheerio`), which both declare `^6.1.0`.
+  webdriverio loads cheerio only in `getHTML()`, which our specs don't call, and
+  passes it selectors of its own. Neither package calls `stringify()`.
 
 ## Releasing
 
@@ -262,4 +269,4 @@ works in fastpeq.
    compensation, REW measurement overlay, tone generator, PEACE import.
 5. **Tooling & hotkeys** ✅ — editor undo/redo, A/B compare, auto-preamp, target offset/align,
    and a configurable global-hotkeys page.
-6. **Polish** *(next)* — autostart ✅, an audio-output-device hotkey action, richer target tooling.
+6. **Polish** *(next)* — autostart ✅, an audio-output-device hotkey action ✅, richer target tooling.

@@ -64,7 +64,7 @@ describe("filter metadata", () => {
   it("defaults Q per kind", () => {
     expect(defaultQ("Peak")).toBe(1);
     expect(defaultQ("LowShelfQ")).toBeCloseTo(Math.SQRT1_2, 6);
-    // What a band newly switched to Notch starts at, not what APO runs without one.
+    // For a band without a Q that is switched to Notch, not what APO runs without one.
     expect(defaultQ("Notch")).toBeCloseTo(Math.SQRT1_2, 6);
   });
   it("lets only the Q shelves take a slope", () => {

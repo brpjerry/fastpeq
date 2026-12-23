@@ -1,7 +1,7 @@
 # Persistence catalog
 
 Every piece of state fastpeq persists, where it lives, who writes it, and the
-rules it follows. Current as of v0.5.0.
+rules it follows. Current as of v0.11.2.
 
 ## Principles
 
@@ -148,9 +148,9 @@ Copy: L=R R=L                  ← polarity/swap routing, when enabled
 
 - **Provenance stamp** ([provenance.rs](../crates/fastpeq-core/src/provenance.rs)):
   `# fastpeq:preset=<name>`, an APO-ignored comment recording which preset
-  produced the config. Advisory — trusted only while the base EQ still matches
-  the named preset (or stamp-only while hardware offload is active, since the
-  offloaded bands are absent from the file).
+  produced the config. Authoritative — the named preset is the active one for as
+  long as it exists, whatever the EQ below says. An unsaved edit keeps the stamp
+  and bypass strips it. A config without a stamp has no active preset.
 - **Tone overlay** ([tone.rs](../crates/fastpeq-core/src/tone.rs)): fenced by
   sentinel comments so it can be stripped and recomposed without disturbing
   the base EQ; `strip(compose(base, tone)) == base` holds even with L/R swap.
@@ -178,9 +178,9 @@ Shared by the main and OSD windows (same origin). Access is wrapped by
 | `fastpeq.accent` | Backup of `theme.json` **and** the synchronous pre-mount cache (no flash of default blue) |
 | `fastpeq.filterSet`, `fastpeq.toneVolumeCap`, `fastpeq.toneStep`, `fastpeq.toneHeadroom`, `fastpeq.specialtyIcons`, `fastpeq.bluetoothIcons`, `fastpeq.filterShapes`, `fastpeq:autoPreamp`, `fastpeq.bandCount` | Legacy pre-`prefs.json` keys — read once during migration (only keys actually set are carried over), then left untouched |
 
-## Hardware device (Moondrop DHA15 and future drivers)
+## Hardware device (Moondrop DHA15, Tanchjim Space Pro, FiiO KA17)
 
-Owner: [src-tauri/src/hardware/](../src-tauri/src/hardware/). The device holds
+Owner: [crates/fastpeq-hw](../crates/fastpeq-hw/). The device holds
 the offloaded bands + pregain in two tiers:
 
 - **RAM** (`push_live`): live edits while dragging, and the automatic push
@@ -197,8 +197,11 @@ the offloaded bands + pregain in two tiers:
   is **debounced** (~2 s of quiet), so cycling presets from the tray wears
   the flash once per burst, not once per press.
 
-fastpeq never *reads* state back from the device except the firmware version;
-the app's own files are always the source of truth for what to push.
+fastpeq never *reads* the EQ back from the device; the app's own files are
+always the source of truth for what to push. It only reads the firmware version
+and, before the first push of a session, the active preset slot of a KA17 or
+Space Pro. On the KA17 the EQ goes to that slot if it is USER1–3, otherwise
+fastpeq switches to USER1. On the Space Pro it always switches to Custom.
 
 ## Windows startup entry (registry, `HKCU`)
 

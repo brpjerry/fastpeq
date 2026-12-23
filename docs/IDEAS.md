@@ -34,12 +34,10 @@ Guiding principles, to keep the bar high:
 
 - ✅ **Configurable global hotkeys** — done. A **Hotkeys** page lets you add any
   number of bindings (Ctrl+Alt / Ctrl+Shift + a key) for **switch preset / bypass /
-  tone up / tone down / reset tone**, with a per-hotkey action + principal and a
-  searchable preset picker + drag reorder. The
+  tone up / tone down / reset tone / switch audio output device**, with a per-hotkey
+  action + principal and a searchable preset picker + drag reorder. The
   old hardcoded `Ctrl+Alt+B → Bypass` is now a seeded default in this list. A tone
-  step size lives in Settings. **Follow-up:** the **switch audio output device**
-  action (device enumeration + default-device switching via Core Audio /
-  `IPolicyConfig`, remembering unplugged devices) — the action enum is ready for it.
+  step size lives in Settings.
 - **Recently used / favorites** *(S)* — pin favorites to the top and/or show a
   "recent" group; useful once a library grows past a screen.
 - **Export / import a single preset** *(S)* — write a preset (plus its category)
