@@ -194,6 +194,17 @@ npm run bump-version -- 0.9.0
 AI assistants: use this command for every version bump rather than editing
 individual manifest or lockfile version fields.
 
+Before you tag a release, run the end-to-end tests on the commit you are about to
+tag and wait for them to pass: **Actions → E2E → Run workflow** on `main`, or
+
+```sh
+gh workflow run e2e.yml --ref main
+```
+
+They drive the real app and take several minutes, so they only run when started
+by hand. Neither CI nor the release workflow runs them or checks that they ran.
+See [`e2e/README.md`](e2e/README.md).
+
 ### Vendored WiX template
 
 `src-tauri/main.wxs` is a copy of tauri-bundler's stock MSI template with one
