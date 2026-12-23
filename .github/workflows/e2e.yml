@@ -1,9 +1,11 @@
 name: E2E
 
 # End-to-end smokes over the real built app via WebdriverIO + tauri-driver.
-# Manual-dispatch only for now: it's slower than the unit suite and drives a
-# real WebView2 window, so it's kept off push/PR until proven stable. Once it
-# has a track record, add a `schedule:` (nightly) trigger here.
+# Started by hand only: run it on main before each release and tag only when it
+# passes (see "Releasing" in README.md). It has no schedule and doesn't run on
+# push or PR, because it is slower than the unit suite and depends on the
+# WebView2 version of the runner image. The tests download the Edge driver that
+# matches it (see e2e/helpers/driver.js).
 on:
   workflow_dispatch:
 
@@ -43,33 +45,6 @@ jobs:
 
       - name: Install tauri-driver
         run: cargo install tauri-driver
-
-      # msedgedriver must match the runner's Edge / WebView2 runtime (same
-      # Evergreen Chromium). Read the version from the Edge binary itself — the
-      # registry BLBeacon key isn't always present — and fall back to the latest
-      # build for that major if the exact one isn't published.
-      - name: Install matching msedgedriver
-        shell: pwsh
-        run: |
-          $edge = Get-ChildItem `
-            "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", `
-            "C:\Program Files\Microsoft\Edge\Application\msedge.exe" `
-            -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $edge) { throw "Microsoft Edge not found on the runner" }
-          $ver = $edge.VersionInfo.ProductVersion
-          Write-Host "Edge version: $ver"
-          New-Item -ItemType Directory -Force e2e/drivers | Out-Null
-          $zip = "$env:RUNNER_TEMP/edgedriver.zip"
-          try {
-            Invoke-WebRequest "https://msedgedriver.microsoft.com/$ver/edgedriver_win64.zip" -OutFile $zip -ErrorAction Stop
-          } catch {
-            $major = $ver.Split('.')[0]
-            $latest = (Invoke-WebRequest "https://msedgedriver.microsoft.com/LATEST_RELEASE_${major}_WINDOWS" -ErrorAction Stop).Content -replace '[^\d\.]', ''
-            Write-Host "Exact $ver unavailable; using latest $major.x: $latest"
-            Invoke-WebRequest "https://msedgedriver.microsoft.com/$latest/edgedriver_win64.zip" -OutFile $zip -ErrorAction Stop
-          }
-          Expand-Archive $zip -DestinationPath e2e/drivers -Force
-          Get-ChildItem e2e/drivers
 
       # Must be a `tauri build` (not a raw `cargo build`): that embeds the
       # frontend (dist/) into the binary. A plain debug `cargo build` loads the
