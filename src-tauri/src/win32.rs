@@ -3,15 +3,15 @@
 
 #[inline]
 pub unsafe fn CoCreateInstance<P1, T>(
-    rclsid: *const windows_core::GUID,
+    rclsid: *const IID,
     punkouter: P1,
-    dwclscontext: u32,
+    dwclscontext: DWORD,
 ) -> windows_core::Result<T>
 where
-    P1: windows_core::Param<windows_core::IUnknown>,
+    P1: windows_core::Param<LPUNKNOWN>,
     T: windows_core::Interface,
 {
-    windows_core::link!("ole32.dll" "system" fn CoCreateInstance(rclsid : *const windows_core::GUID, punkouter : *mut core::ffi::c_void, dwclscontext : u32, riid : *const windows_core::GUID, ppv : *mut *mut core::ffi::c_void) -> windows_core::HRESULT);
+    windows_core::link!("ole32.dll" "system" fn CoCreateInstance(rclsid : *const IID, punkouter : *mut core::ffi::c_void, dwclscontext : DWORD, riid : *const IID, ppv : *mut LPVOID) -> windows_core::HRESULT);
     let mut result__ = core::ptr::null_mut();
     unsafe {
         CoCreateInstance(
@@ -21,20 +21,17 @@ where
             &T::IID,
             &mut result__,
         )
-        .and_then(|| windows_core::imp::Type::from_abi(result__))
+        .and_then(|| windows_core::imp::from_abi(result__))
     }
 }
 #[inline]
-pub unsafe fn CoInitializeEx(
-    pvreserved: Option<*const core::ffi::c_void>,
-    dwcoinit: u32,
-) -> windows_core::HRESULT {
-    windows_core::link!("ole32.dll" "system" fn CoInitializeEx(pvreserved : *const core::ffi::c_void, dwcoinit : u32) -> windows_core::HRESULT);
+pub unsafe fn CoInitializeEx(pvreserved: Option<LPVOID>, dwcoinit: DWORD) -> windows_core::HRESULT {
+    windows_core::link!("ole32.dll" "system" fn CoInitializeEx(pvreserved : LPVOID, dwcoinit : DWORD) -> windows_core::HRESULT);
     unsafe { CoInitializeEx(pvreserved.unwrap_or(core::mem::zeroed()) as _, dwcoinit) }
 }
 #[inline]
-pub unsafe fn CoTaskMemFree(pv: *mut core::ffi::c_void) {
-    windows_core::link!("ole32.dll" "system" fn CoTaskMemFree(pv : *mut core::ffi::c_void));
+pub unsafe fn CoTaskMemFree(pv: LPVOID) {
+    windows_core::link!("ole32.dll" "system" fn CoTaskMemFree(pv : LPVOID));
     unsafe { CoTaskMemFree(pv as _) }
 }
 #[inline]
@@ -60,9 +57,9 @@ pub unsafe fn SetWindowPos(
     y: i32,
     cx: i32,
     cy: i32,
-    uflags: u32,
+    uflags: UINT,
 ) -> windows_core::BOOL {
-    windows_core::link!("user32.dll" "system" fn SetWindowPos(hwnd : HWND, hwndinsertafter : HWND, x : i32, y : i32, cx : i32, cy : i32, uflags : u32) -> windows_core::BOOL);
+    windows_core::link!("user32.dll" "system" fn SetWindowPos(hwnd : HWND, hwndinsertafter : HWND, x : i32, y : i32, cx : i32, cy : i32, uflags : UINT) -> windows_core::BOOL);
     unsafe {
         SetWindowPos(
             hwnd,
@@ -76,164 +73,293 @@ pub unsafe fn SetWindowPos(
     }
 }
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BLOB {
-    pub cbSize: u32,
-    pub pBlobData: *mut u8,
+    pub cbSize: ULONG,
+    pub pBlobData: *mut BYTE,
+}
+impl Default for BLOB {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
 }
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BSTRBLOB {
-    pub cbSize: u32,
-    pub pData: *mut u8,
+    pub cbSize: ULONG,
+    pub pData: *mut BYTE,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for BSTRBLOB {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type BYTE = u8;
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CABOOL {
-    pub cElems: u32,
+    pub cElems: ULONG,
     pub pElems: *mut VARIANT_BOOL,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CABOOL {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CABSTR {
-    pub cElems: u32,
+    pub cElems: ULONG,
     pub pElems: *mut windows_core::BSTR,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CABSTR {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CABSTRBLOB {
-    pub cElems: u32,
+    pub cElems: ULONG,
     pub pElems: *mut BSTRBLOB,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct CAC {
-    pub cElems: u32,
-    pub pElems: *mut i8,
+impl Default for CABSTRBLOB {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
+pub struct CAC {
+    pub cElems: ULONG,
+    pub pElems: *mut CHAR,
+}
+impl Default for CAC {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CACLIPDATA {
-    pub cElems: u32,
+    pub cElems: ULONG,
     pub pElems: *mut CLIPDATA,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct CACLSID {
-    pub cElems: u32,
-    pub pElems: *mut windows_core::GUID,
+impl Default for CACLIPDATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
+pub struct CACLSID {
+    pub cElems: ULONG,
+    pub pElems: *mut CLSID,
+}
+impl Default for CACLSID {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CACY {
-    pub cElems: u32,
+    pub cElems: ULONG,
     pub pElems: *mut CY,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CACY {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CADATE {
-    pub cElems: u32,
-    pub pElems: *mut f64,
+    pub cElems: ULONG,
+    pub pElems: *mut DATE,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CADATE {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CADBL {
-    pub cElems: u32,
-    pub pElems: *mut f64,
+    pub cElems: ULONG,
+    pub pElems: *mut DOUBLE,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CADBL {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CAFILETIME {
-    pub cElems: u32,
+    pub cElems: ULONG,
     pub pElems: *mut FILETIME,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CAFILETIME {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CAFLT {
-    pub cElems: u32,
-    pub pElems: *mut f32,
+    pub cElems: ULONG,
+    pub pElems: *mut FLOAT,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CAFLT {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CAH {
-    pub cElems: u32,
-    pub pElems: *mut i64,
+    pub cElems: ULONG,
+    pub pElems: *mut LARGE_INTEGER,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CAH {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CAI {
-    pub cElems: u32,
-    pub pElems: *mut i16,
+    pub cElems: ULONG,
+    pub pElems: *mut SHORT,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CAI {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CAL {
-    pub cElems: u32,
-    pub pElems: *mut i32,
+    pub cElems: ULONG,
+    pub pElems: *mut LONG,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CAL {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CALPSTR {
-    pub cElems: u32,
+    pub cElems: ULONG,
     pub pElems: *mut windows_core::PSTR,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CALPSTR {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CALPWSTR {
-    pub cElems: u32,
+    pub cElems: ULONG,
     pub pElems: *mut windows_core::PWSTR,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CALPWSTR {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CAPROPVARIANT {
-    pub cElems: u32,
+    pub cElems: ULONG,
     pub pElems: *mut PROPVARIANT,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CAPROPVARIANT {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CASCODE {
-    pub cElems: u32,
+    pub cElems: ULONG,
     pub pElems: *mut SCODE,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CASCODE {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CAUB {
-    pub cElems: u32,
-    pub pElems: *mut u8,
+    pub cElems: ULONG,
+    pub pElems: *mut UCHAR,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CAUB {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CAUH {
-    pub cElems: u32,
-    pub pElems: *mut u64,
+    pub cElems: ULONG,
+    pub pElems: *mut ULARGE_INTEGER,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CAUH {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CAUI {
-    pub cElems: u32,
-    pub pElems: *mut u16,
+    pub cElems: ULONG,
+    pub pElems: *mut USHORT,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl Default for CAUI {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
 pub struct CAUL {
-    pub cElems: u32,
-    pub pElems: *mut u32,
+    pub cElems: ULONG,
+    pub pElems: *mut ULONG,
 }
+impl Default for CAUL {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type CHAR = i8;
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CLIPDATA {
-    pub cbSize: u32,
-    pub ulClipFmt: i32,
-    pub pClipData: *mut u8,
+    pub cbSize: ULONG,
+    pub ulClipFmt: LONG,
+    pub pClipData: *mut BYTE,
 }
-pub const CLSCTX_ALL: i32 = 23;
+impl Default for CLIPDATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type CLSCTX = i32;
+pub const CLSCTX_ALL: CLSCTX = 23;
+pub type CLSID = windows_core::GUID;
 pub type COINIT = i32;
 pub const COINIT_MULTITHREADED: COINIT = 0;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union CY {
     pub Anonymous: CY_0,
-    pub int64: i64,
+    pub int64: LONGLONG,
 }
 impl Default for CY {
     fn default() -> Self {
@@ -243,15 +369,16 @@ impl Default for CY {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct CY_0 {
-    pub Lo: u32,
-    pub Hi: i32,
+    pub Lo: ULONG,
+    pub Hi: LONG,
 }
+pub type DATE = f64;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct DECIMAL {
-    pub wReserved: u16,
+    pub wReserved: USHORT,
     pub Anonymous: DECIMAL_0,
-    pub Hi32: u32,
+    pub Hi32: ULONG,
     pub Anonymous2: DECIMAL_1,
 }
 impl Default for DECIMAL {
@@ -263,7 +390,7 @@ impl Default for DECIMAL {
 #[derive(Clone, Copy)]
 pub union DECIMAL_0 {
     pub Anonymous: DECIMAL_0_0,
-    pub signscale: u16,
+    pub signscale: USHORT,
 }
 impl Default for DECIMAL_0 {
     fn default() -> Self {
@@ -273,14 +400,14 @@ impl Default for DECIMAL_0 {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DECIMAL_0_0 {
-    pub scale: u8,
-    pub sign: u8,
+    pub scale: BYTE,
+    pub sign: BYTE,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union DECIMAL_1 {
     pub Anonymous: DECIMAL_1_0,
-    pub Lo64: u64,
+    pub Lo64: ULONGLONG,
 }
 impl Default for DECIMAL_1 {
     fn default() -> Self {
@@ -290,22 +417,28 @@ impl Default for DECIMAL_1 {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DECIMAL_1_0 {
-    pub Lo32: u32,
-    pub Mid32: u32,
+    pub Lo32: ULONG,
+    pub Mid32: ULONG,
 }
 pub const DEVICE_STATE_ACTIVE: i32 = 1;
+pub type DOUBLE = f64;
+pub type DWORD = u32;
 pub type EDataFlow = i32;
 pub type ERole = i32;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FILETIME {
-    pub dwLowDateTime: u32,
-    pub dwHighDateTime: u32,
+    pub dwLowDateTime: DWORD,
+    pub dwHighDateTime: DWORD,
 }
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct HWND(pub *mut core::ffi::c_void);
-pub const HWND_TOPMOST: HWND = HWND(-1 as _);
+pub type FLOAT = f32;
+pub type HWND = *mut HWND__;
+pub const HWND_TOPMOST: HWND = -1 as _;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HWND__ {
+    pub unused: i32,
+}
 windows_core::imp::define_interface!(
     IDispatch,
     IDispatch_Vtbl,
@@ -320,6 +453,7 @@ pub struct IDispatch_Vtbl {
     GetIDsOfNames: usize,
     Invoke: usize,
 }
+pub type IID = windows_core::GUID;
 windows_core::imp::define_interface!(
     IMMDevice,
     IMMDevice_Vtbl,
@@ -329,7 +463,7 @@ windows_core::imp::interface_hierarchy!(IMMDevice, windows_core::IUnknown);
 impl IMMDevice {
     pub unsafe fn Activate<T>(
         &self,
-        dwclsctx: u32,
+        dwclsctx: DWORD,
         pactivationparams: Option<*const PROPVARIANT>,
     ) -> windows_core::Result<T>
     where
@@ -344,41 +478,36 @@ impl IMMDevice {
                 pactivationparams.unwrap_or(core::mem::zeroed()) as _,
                 &mut result__,
             )
-            .and_then(|| windows_core::imp::Type::from_abi(result__))
+            .and_then(|| windows_core::imp::from_abi(result__))
         }
     }
     pub unsafe fn OpenPropertyStore(
         &self,
-        stgmaccess: u32,
-    ) -> windows_core::Result<IPropertyStore> {
+        stgmaccess: DWORD,
+        ppproperties: *mut Option<IPropertyStore>,
+    ) -> windows_core::HRESULT {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).OpenPropertyStore)(
                 windows_core::Interface::as_raw(self),
                 stgmaccess,
-                &mut result__,
+                ppproperties as _,
             )
-            .and_then(|| windows_core::imp::Type::from_abi(result__))
         }
     }
-    pub unsafe fn GetId(&self) -> windows_core::Result<windows_core::PWSTR> {
+    pub unsafe fn GetId(&self, ppstrid: *mut windows_core::PWSTR) -> windows_core::HRESULT {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).GetId)(
                 windows_core::Interface::as_raw(self),
-                &mut result__,
+                ppstrid as _,
             )
-            .map(|| result__)
         }
     }
-    pub unsafe fn GetState(&self) -> windows_core::Result<u32> {
+    pub unsafe fn GetState(&self, pdwstate: *mut DWORD) -> windows_core::HRESULT {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).GetState)(
                 windows_core::Interface::as_raw(self),
-                &mut result__,
+                pdwstate as _,
             )
-            .map(|| result__)
         }
     }
 }
@@ -387,14 +516,14 @@ pub struct IMMDevice_Vtbl {
     pub base__: windows_core::IUnknown_Vtbl,
     pub Activate: unsafe extern "system" fn(
         *mut core::ffi::c_void,
-        *const windows_core::GUID,
-        u32,
+        *const IID,
+        DWORD,
         *const PROPVARIANT,
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
     pub OpenPropertyStore: unsafe extern "system" fn(
         *mut core::ffi::c_void,
-        u32,
+        DWORD,
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
     pub GetId: unsafe extern "system" fn(
@@ -402,7 +531,7 @@ pub struct IMMDevice_Vtbl {
         *mut windows_core::PWSTR,
     ) -> windows_core::HRESULT,
     pub GetState:
-        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u32) -> windows_core::HRESULT,
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut DWORD) -> windows_core::HRESULT,
 }
 windows_core::imp::define_interface!(
     IMMDeviceCollection,
@@ -411,25 +540,25 @@ windows_core::imp::define_interface!(
 );
 windows_core::imp::interface_hierarchy!(IMMDeviceCollection, windows_core::IUnknown);
 impl IMMDeviceCollection {
-    pub unsafe fn GetCount(&self) -> windows_core::Result<u32> {
+    pub unsafe fn GetCount(&self, pcdevices: *mut UINT) -> windows_core::HRESULT {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).GetCount)(
                 windows_core::Interface::as_raw(self),
-                &mut result__,
+                pcdevices as _,
             )
-            .map(|| result__)
         }
     }
-    pub unsafe fn Item(&self, ndevice: u32) -> windows_core::Result<IMMDevice> {
+    pub unsafe fn Item(
+        &self,
+        ndevice: UINT,
+        ppdevice: *mut Option<IMMDevice>,
+    ) -> windows_core::HRESULT {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).Item)(
                 windows_core::Interface::as_raw(self),
                 ndevice,
-                &mut result__,
+                ppdevice as _,
             )
-            .and_then(|| windows_core::imp::Type::from_abi(result__))
         }
     }
 }
@@ -437,10 +566,10 @@ impl IMMDeviceCollection {
 pub struct IMMDeviceCollection_Vtbl {
     pub base__: windows_core::IUnknown_Vtbl,
     pub GetCount:
-        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u32) -> windows_core::HRESULT,
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut UINT) -> windows_core::HRESULT,
     pub Item: unsafe extern "system" fn(
         *mut core::ffi::c_void,
-        u32,
+        UINT,
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
@@ -454,47 +583,47 @@ impl IMMDeviceEnumerator {
     pub unsafe fn EnumAudioEndpoints(
         &self,
         dataflow: EDataFlow,
-        dwstatemask: u32,
-    ) -> windows_core::Result<IMMDeviceCollection> {
+        dwstatemask: DWORD,
+        ppdevices: *mut Option<IMMDeviceCollection>,
+    ) -> windows_core::HRESULT {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).EnumAudioEndpoints)(
                 windows_core::Interface::as_raw(self),
                 dataflow,
                 dwstatemask,
-                &mut result__,
+                ppdevices as _,
             )
-            .and_then(|| windows_core::imp::Type::from_abi(result__))
         }
     }
     pub unsafe fn GetDefaultAudioEndpoint(
         &self,
         dataflow: EDataFlow,
         role: ERole,
-    ) -> windows_core::Result<IMMDevice> {
+        ppendpoint: *mut Option<IMMDevice>,
+    ) -> windows_core::HRESULT {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).GetDefaultAudioEndpoint)(
                 windows_core::Interface::as_raw(self),
                 dataflow,
                 role,
-                &mut result__,
+                ppendpoint as _,
             )
-            .and_then(|| windows_core::imp::Type::from_abi(result__))
         }
     }
-    pub unsafe fn GetDevice<P0>(&self, pwstrid: P0) -> windows_core::Result<IMMDevice>
+    pub unsafe fn GetDevice<P0>(
+        &self,
+        pwstrid: P0,
+        ppdevice: *mut Option<IMMDevice>,
+    ) -> windows_core::HRESULT
     where
         P0: windows_core::Param<windows_core::PCWSTR>,
     {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).GetDevice)(
                 windows_core::Interface::as_raw(self),
                 pwstrid.param().abi(),
-                &mut result__,
+                ppdevice as _,
             )
-            .and_then(|| windows_core::imp::Type::from_abi(result__))
         }
     }
     pub unsafe fn RegisterEndpointNotificationCallback<P0>(
@@ -532,7 +661,7 @@ pub struct IMMDeviceEnumerator_Vtbl {
     pub EnumAudioEndpoints: unsafe extern "system" fn(
         *mut core::ffi::c_void,
         EDataFlow,
-        u32,
+        DWORD,
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
     pub GetDefaultAudioEndpoint: unsafe extern "system" fn(
@@ -567,7 +696,7 @@ impl IMMNotificationClient {
     pub unsafe fn OnDeviceStateChanged<P0>(
         &self,
         pwstrdeviceid: P0,
-        dwnewstate: u32,
+        dwnewstate: DWORD,
     ) -> windows_core::HRESULT
     where
         P0: windows_core::Param<windows_core::PCWSTR>,
@@ -643,7 +772,7 @@ pub struct IMMNotificationClient_Vtbl {
     pub OnDeviceStateChanged: unsafe extern "system" fn(
         *mut core::ffi::c_void,
         windows_core::PCWSTR,
-        u32,
+        DWORD,
     ) -> windows_core::HRESULT,
     pub OnDeviceAdded: unsafe extern "system" fn(
         *mut core::ffi::c_void,
@@ -669,21 +798,21 @@ pub trait IMMNotificationClient_Impl: windows_core::IUnknownImpl {
     fn OnDeviceStateChanged(
         &self,
         pwstrdeviceid: &windows_core::PCWSTR,
-        dwnewstate: u32,
-    ) -> windows_core::Result<()>;
-    fn OnDeviceAdded(&self, pwstrdeviceid: &windows_core::PCWSTR) -> windows_core::Result<()>;
-    fn OnDeviceRemoved(&self, pwstrdeviceid: &windows_core::PCWSTR) -> windows_core::Result<()>;
+        dwnewstate: DWORD,
+    ) -> windows_core::HRESULT;
+    fn OnDeviceAdded(&self, pwstrdeviceid: &windows_core::PCWSTR) -> windows_core::HRESULT;
+    fn OnDeviceRemoved(&self, pwstrdeviceid: &windows_core::PCWSTR) -> windows_core::HRESULT;
     fn OnDefaultDeviceChanged(
         &self,
         flow: EDataFlow,
         role: ERole,
         pwstrdefaultdeviceid: &windows_core::PCWSTR,
-    ) -> windows_core::Result<()>;
+    ) -> windows_core::HRESULT;
     fn OnPropertyValueChanged(
         &self,
         pwstrdeviceid: &windows_core::PCWSTR,
         key: &PROPERTYKEY,
-    ) -> windows_core::Result<()>;
+    ) -> windows_core::HRESULT;
 }
 impl IMMNotificationClient_Vtbl {
     pub const fn new<Identity: IMMNotificationClient_Impl, const OFFSET: isize>() -> Self {
@@ -693,17 +822,16 @@ impl IMMNotificationClient_Vtbl {
         >(
             this: *mut core::ffi::c_void,
             pwstrdeviceid: windows_core::PCWSTR,
-            dwnewstate: u32,
+            dwnewstate: DWORD,
         ) -> windows_core::HRESULT {
             unsafe {
                 let this: &Identity =
                     &*((this as *const *const ()).offset(OFFSET) as *const Identity);
                 IMMNotificationClient_Impl::OnDeviceStateChanged(
                     this,
-                    core::mem::transmute(&pwstrdeviceid),
+                    &*(&raw const pwstrdeviceid).cast(),
                     core::mem::transmute_copy(&dwnewstate),
                 )
-                .into()
             }
         }
         unsafe extern "system" fn OnDeviceAdded<
@@ -716,11 +844,7 @@ impl IMMNotificationClient_Vtbl {
             unsafe {
                 let this: &Identity =
                     &*((this as *const *const ()).offset(OFFSET) as *const Identity);
-                IMMNotificationClient_Impl::OnDeviceAdded(
-                    this,
-                    core::mem::transmute(&pwstrdeviceid),
-                )
-                .into()
+                IMMNotificationClient_Impl::OnDeviceAdded(this, &*(&raw const pwstrdeviceid).cast())
             }
         }
         unsafe extern "system" fn OnDeviceRemoved<
@@ -735,9 +859,8 @@ impl IMMNotificationClient_Vtbl {
                     &*((this as *const *const ()).offset(OFFSET) as *const Identity);
                 IMMNotificationClient_Impl::OnDeviceRemoved(
                     this,
-                    core::mem::transmute(&pwstrdeviceid),
+                    &*(&raw const pwstrdeviceid).cast(),
                 )
-                .into()
             }
         }
         unsafe extern "system" fn OnDefaultDeviceChanged<
@@ -756,9 +879,8 @@ impl IMMNotificationClient_Vtbl {
                     this,
                     core::mem::transmute_copy(&flow),
                     core::mem::transmute_copy(&role),
-                    core::mem::transmute(&pwstrdefaultdeviceid),
+                    &*(&raw const pwstrdefaultdeviceid).cast(),
                 )
-                .into()
             }
         }
         unsafe extern "system" fn OnPropertyValueChanged<
@@ -774,10 +896,9 @@ impl IMMNotificationClient_Vtbl {
                     &*((this as *const *const ()).offset(OFFSET) as *const Identity);
                 IMMNotificationClient_Impl::OnPropertyValueChanged(
                     this,
-                    core::mem::transmute(&pwstrdeviceid),
-                    core::mem::transmute(&key),
+                    &*(&raw const pwstrdeviceid).cast(),
+                    &*(&raw const key).cast(),
                 )
-                .into()
             }
         }
         Self {
@@ -794,6 +915,7 @@ impl IMMNotificationClient_Vtbl {
     }
 }
 impl windows_core::RuntimeName for IMMNotificationClient {}
+pub type INT = i32;
 windows_core::imp::define_interface!(
     IPropertyStore,
     IPropertyStore_Vtbl,
@@ -801,17 +923,15 @@ windows_core::imp::define_interface!(
 );
 windows_core::imp::interface_hierarchy!(IPropertyStore, windows_core::IUnknown);
 impl IPropertyStore {
-    pub unsafe fn GetCount(&self) -> windows_core::Result<u32> {
+    pub unsafe fn GetCount(&self, cprops: *mut DWORD) -> windows_core::HRESULT {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).GetCount)(
                 windows_core::Interface::as_raw(self),
-                &mut result__,
+                cprops as _,
             )
-            .map(|| result__)
         }
     }
-    pub unsafe fn GetAt(&self, iprop: u32, pkey: *mut PROPERTYKEY) -> windows_core::HRESULT {
+    pub unsafe fn GetAt(&self, iprop: DWORD, pkey: *mut PROPERTYKEY) -> windows_core::HRESULT {
         unsafe {
             (windows_core::Interface::vtable(self).GetAt)(
                 windows_core::Interface::as_raw(self),
@@ -820,15 +940,17 @@ impl IPropertyStore {
             )
         }
     }
-    pub unsafe fn GetValue(&self, key: *const PROPERTYKEY) -> windows_core::Result<PROPVARIANT> {
+    pub unsafe fn GetValue(
+        &self,
+        key: *const PROPERTYKEY,
+        pv: *mut PROPVARIANT,
+    ) -> windows_core::HRESULT {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).GetValue)(
                 windows_core::Interface::as_raw(self),
                 key,
-                &mut result__,
+                pv,
             )
-            .map(|| core::mem::transmute(result__))
         }
     }
     pub unsafe fn SetValue(
@@ -854,10 +976,10 @@ impl IPropertyStore {
 pub struct IPropertyStore_Vtbl {
     pub base__: windows_core::IUnknown_Vtbl,
     pub GetCount:
-        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u32) -> windows_core::HRESULT,
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut DWORD) -> windows_core::HRESULT,
     pub GetAt: unsafe extern "system" fn(
         *mut core::ffi::c_void,
-        u32,
+        DWORD,
         *mut PROPERTYKEY,
     ) -> windows_core::HRESULT,
     pub GetValue: unsafe extern "system" fn(
@@ -944,29 +1066,27 @@ impl IVirtualDesktopManager {
     pub unsafe fn IsWindowOnCurrentVirtualDesktop(
         &self,
         toplevelwindow: HWND,
-    ) -> windows_core::Result<windows_core::BOOL> {
+        oncurrentdesktop: *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).IsWindowOnCurrentVirtualDesktop)(
                 windows_core::Interface::as_raw(self),
                 toplevelwindow,
-                &mut result__,
+                oncurrentdesktop as _,
             )
-            .map(|| result__)
         }
     }
     pub unsafe fn GetWindowDesktopId(
         &self,
         toplevelwindow: HWND,
-    ) -> windows_core::Result<windows_core::GUID> {
+        desktopid: *mut windows_core::GUID,
+    ) -> windows_core::HRESULT {
         unsafe {
-            let mut result__ = core::mem::zeroed();
             (windows_core::Interface::vtable(self).GetWindowDesktopId)(
                 windows_core::Interface::as_raw(self),
                 toplevelwindow,
-                &mut result__,
+                desktopid as _,
             )
-            .map(|| result__)
         }
     }
     pub unsafe fn MoveWindowToDesktop(
@@ -1002,8 +1122,36 @@ pub struct IVirtualDesktopManager_Vtbl {
         *const windows_core::GUID,
     ) -> windows_core::HRESULT,
 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union LARGE_INTEGER {
+    pub Anonymous: LARGE_INTEGER_0,
+    pub u: LARGE_INTEGER_1,
+    pub QuadPart: LONGLONG,
+}
+impl Default for LARGE_INTEGER {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LARGE_INTEGER_0 {
+    pub LowPart: DWORD,
+    pub HighPart: LONG,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LARGE_INTEGER_1 {
+    pub LowPart: DWORD,
+    pub HighPart: LONG,
+}
+pub type LONG = i32;
+pub type LONGLONG = i64;
 pub type LPSAFEARRAY = *mut SAFEARRAY;
+pub type LPUNKNOWN = windows_core::IUnknown;
 pub type LPVERSIONEDSTREAM = *mut VERSIONEDSTREAM;
+pub type LPVOID = *mut core::ffi::c_void;
 pub const MMDeviceEnumerator: windows_core::GUID =
     windows_core::GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
 pub const PKEY_Device_FriendlyName: PROPERTYKEY = PROPERTYKEY {
@@ -1014,76 +1162,155 @@ pub const PKEY_Device_FriendlyName: PROPERTYKEY = PROPERTYKEY {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PROPERTYKEY {
     pub fmtid: windows_core::GUID,
-    pub pid: u32,
+    pub pid: DWORD,
 }
-#[repr(C)]
-pub struct PROPVARIANT {
-    pub Anonymous: PROPVARIANT_0,
+pub type PROPVARIANT = tagPROPVARIANT;
+pub type PROPVAR_PAD1 = u16;
+pub type PROPVAR_PAD2 = u16;
+pub type PROPVAR_PAD3 = u16;
+pub type PVOID = *mut core::ffi::c_void;
+pub const RPC_E_CHANGED_MODE: windows_core::HRESULT = windows_core::HRESULT(0x80010106_u32 as _);
+#[repr(C, packed(8))]
+#[derive(Clone, Copy)]
+pub struct SAFEARRAY {
+    pub cDims: USHORT,
+    pub fFeatures: USHORT,
+    pub cbElements: ULONG,
+    pub cLocks: ULONG,
+    pub pvData: PVOID,
+    pub rgsabound: [SAFEARRAYBOUND; 1],
 }
-impl Clone for PROPVARIANT {
-    fn clone(&self) -> Self {
-        unsafe { core::mem::transmute_copy(self) }
+impl Default for SAFEARRAY {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
     }
 }
-impl Default for PROPVARIANT {
+#[repr(C, packed(8))]
+#[derive(Clone, Copy, Default)]
+pub struct SAFEARRAYBOUND {
+    pub cElements: ULONG,
+    pub lLbound: LONG,
+}
+pub type SCODE = i32;
+pub type SHORT = i16;
+pub const STGM_READ: i32 = 0;
+pub const SWP_NOACTIVATE: i32 = 16;
+pub const SWP_NOMOVE: i32 = 2;
+pub const SWP_NOSIZE: i32 = 1;
+pub const SWP_SHOWWINDOW: i32 = 64;
+pub type UCHAR = u8;
+pub type UINT = u32;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union ULARGE_INTEGER {
+    pub Anonymous: ULARGE_INTEGER_0,
+    pub u: ULARGE_INTEGER_1,
+    pub QuadPart: ULONGLONG,
+}
+impl Default for ULARGE_INTEGER {
     fn default() -> Self {
         unsafe { core::mem::zeroed() }
     }
 }
 #[repr(C)]
-pub union PROPVARIANT_0 {
-    pub Anonymous: core::mem::ManuallyDrop<PROPVARIANT_0_0>,
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ULARGE_INTEGER_0 {
+    pub LowPart: DWORD,
+    pub HighPart: DWORD,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ULARGE_INTEGER_1 {
+    pub LowPart: DWORD,
+    pub HighPart: DWORD,
+}
+pub type ULONG = u32;
+pub type ULONGLONG = u64;
+pub type USHORT = u16;
+pub type VARENUM = i32;
+pub type VARIANT_BOOL = i16;
+pub type VARTYPE = u16;
+#[repr(C, packed(8))]
+#[derive(Default)]
+pub struct VERSIONEDSTREAM {
+    pub guidVersion: windows_core::GUID,
+    pub pStream: core::mem::ManuallyDrop<Option<IStream>>,
+}
+pub const VT_LPWSTR: VARENUM = 31;
+pub const VirtualDesktopManager: windows_core::GUID =
+    windows_core::GUID::from_u128(0xaa509086_5ca9_4c25_8f95_589d3c07b48a);
+pub const eCommunications: ERole = 2;
+pub const eConsole: ERole = 0;
+pub const eMultimedia: ERole = 1;
+pub const eRender: EDataFlow = 0;
+#[repr(C, packed(8))]
+pub struct tagPROPVARIANT {
+    pub Anonymous: tagPROPVARIANT_0,
+}
+impl Clone for tagPROPVARIANT {
+    fn clone(&self) -> Self {
+        unsafe { core::mem::transmute_copy(self) }
+    }
+}
+impl Default for tagPROPVARIANT {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C, packed(8))]
+pub union tagPROPVARIANT_0 {
+    pub Anonymous: core::mem::ManuallyDrop<tagPROPVARIANT_0_0>,
     pub decVal: DECIMAL,
 }
-impl Clone for PROPVARIANT_0 {
+impl Clone for tagPROPVARIANT_0 {
     fn clone(&self) -> Self {
         unsafe { core::mem::transmute_copy(self) }
     }
 }
-impl Default for PROPVARIANT_0 {
+impl Default for tagPROPVARIANT_0 {
     fn default() -> Self {
         unsafe { core::mem::zeroed() }
     }
 }
-#[repr(C)]
-pub struct PROPVARIANT_0_0 {
+#[repr(C, packed(8))]
+pub struct tagPROPVARIANT_0_0 {
     pub vt: VARTYPE,
     pub wReserved1: PROPVAR_PAD1,
     pub wReserved2: PROPVAR_PAD2,
     pub wReserved3: PROPVAR_PAD3,
-    pub Anonymous: PROPVARIANT_0_0_0,
+    pub Anonymous: tagPROPVARIANT_0_0_0,
 }
-impl Clone for PROPVARIANT_0_0 {
+impl Clone for tagPROPVARIANT_0_0 {
     fn clone(&self) -> Self {
         unsafe { core::mem::transmute_copy(self) }
     }
 }
-impl Default for PROPVARIANT_0_0 {
+impl Default for tagPROPVARIANT_0_0 {
     fn default() -> Self {
         unsafe { core::mem::zeroed() }
     }
 }
-#[repr(C)]
-pub union PROPVARIANT_0_0_0 {
-    pub cVal: i8,
-    pub bVal: u8,
-    pub iVal: i16,
-    pub uiVal: u16,
-    pub lVal: i32,
-    pub ulVal: u32,
-    pub intVal: i32,
-    pub uintVal: u32,
-    pub hVal: i64,
-    pub uhVal: u64,
-    pub fltVal: f32,
-    pub dblVal: f64,
+#[repr(C, packed(8))]
+pub union tagPROPVARIANT_0_0_0 {
+    pub cVal: CHAR,
+    pub bVal: UCHAR,
+    pub iVal: SHORT,
+    pub uiVal: USHORT,
+    pub lVal: LONG,
+    pub ulVal: ULONG,
+    pub intVal: INT,
+    pub uintVal: UINT,
+    pub hVal: LARGE_INTEGER,
+    pub uhVal: ULARGE_INTEGER,
+    pub fltVal: FLOAT,
+    pub dblVal: DOUBLE,
     pub boolVal: VARIANT_BOOL,
     pub __OBSOLETE__VARIANT_BOOL: VARIANT_BOOL,
     pub scode: SCODE,
     pub cyVal: CY,
-    pub date: f64,
+    pub date: DATE,
     pub filetime: FILETIME,
-    pub puuid: *mut windows_core::GUID,
+    pub puuid: *mut CLSID,
     pub pclipdata: *mut CLIPDATA,
     pub bstrVal: core::mem::ManuallyDrop<windows_core::BSTR>,
     pub bstrblobVal: BSTRBLOB,
@@ -1118,93 +1345,34 @@ pub union PROPVARIANT_0_0_0 {
     pub calpstr: CALPSTR,
     pub calpwstr: CALPWSTR,
     pub capropvar: CAPROPVARIANT,
-    pub pcVal: *mut i8,
-    pub pbVal: *mut u8,
-    pub piVal: *mut i16,
-    pub puiVal: *mut u16,
-    pub plVal: *mut i32,
-    pub pulVal: *mut u32,
-    pub pintVal: *mut i32,
-    pub puintVal: *mut u32,
-    pub pfltVal: *mut f32,
-    pub pdblVal: *mut f64,
+    pub pcVal: *mut CHAR,
+    pub pbVal: *mut UCHAR,
+    pub piVal: *mut SHORT,
+    pub puiVal: *mut USHORT,
+    pub plVal: *mut LONG,
+    pub pulVal: *mut ULONG,
+    pub pintVal: *mut INT,
+    pub puintVal: *mut UINT,
+    pub pfltVal: *mut FLOAT,
+    pub pdblVal: *mut DOUBLE,
     pub pboolVal: *mut VARIANT_BOOL,
     pub pdecVal: *mut DECIMAL,
     pub pscode: *mut SCODE,
     pub pcyVal: *mut CY,
-    pub pdate: *mut f64,
+    pub pdate: *mut DATE,
     pub pbstrVal: *mut windows_core::BSTR,
     pub ppunkVal: *mut Option<windows_core::IUnknown>,
     pub ppdispVal: *mut Option<IDispatch>,
     pub pparray: *mut LPSAFEARRAY,
     pub pvarVal: *mut PROPVARIANT,
 }
-impl Clone for PROPVARIANT_0_0_0 {
+impl Clone for tagPROPVARIANT_0_0_0 {
     fn clone(&self) -> Self {
         unsafe { core::mem::transmute_copy(self) }
     }
 }
-impl Default for PROPVARIANT_0_0_0 {
+impl Default for tagPROPVARIANT_0_0_0 {
     fn default() -> Self {
         unsafe { core::mem::zeroed() }
     }
 }
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct PROPVAR_PAD1(pub u16);
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct PROPVAR_PAD2(pub u16);
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct PROPVAR_PAD3(pub u16);
-pub const RPC_E_CHANGED_MODE: windows_core::HRESULT = windows_core::HRESULT(0x80010106_u32 as _);
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SAFEARRAY {
-    pub cDims: u16,
-    pub fFeatures: u16,
-    pub cbElements: u32,
-    pub cLocks: u32,
-    pub pvData: *mut core::ffi::c_void,
-    pub rgsabound: [SAFEARRAYBOUND; 1],
-}
-impl Default for SAFEARRAY {
-    fn default() -> Self {
-        unsafe { core::mem::zeroed() }
-    }
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct SAFEARRAYBOUND {
-    pub cElements: u32,
-    pub lLbound: i32,
-}
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct SCODE(pub i32);
-pub const STGM_READ: i32 = 0;
-pub const SWP_NOACTIVATE: i32 = 16;
-pub const SWP_NOMOVE: i32 = 2;
-pub const SWP_NOSIZE: i32 = 1;
-pub const SWP_SHOWWINDOW: i32 = 64;
-pub type VARENUM = i32;
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct VARIANT_BOOL(pub i16);
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct VARTYPE(pub u16);
-#[repr(C)]
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct VERSIONEDSTREAM {
-    pub guidVersion: windows_core::GUID,
-    pub pStream: core::mem::ManuallyDrop<Option<IStream>>,
-}
-pub const VT_LPWSTR: VARENUM = 31;
-pub const VirtualDesktopManager: windows_core::GUID =
-    windows_core::GUID::from_u128(0xaa509086_5ca9_4c25_8f95_589d3c07b48a);
-pub const eCommunications: ERole = 2;
-pub const eConsole: ERole = 0;
-pub const eMultimedia: ERole = 1;
-pub const eRender: EDataFlow = 0;

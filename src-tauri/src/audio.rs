@@ -42,7 +42,10 @@ mod imp {
         eCommunications, eConsole, eMultimedia, eRender,
     };
     use core::ffi::c_void;
-    use windows_core::{GUID, HRESULT, IUnknown, PCWSTR, PWSTR, implement, interface};
+    use windows_core::{Error, GUID, HRESULT, IUnknown, PCWSTR, PWSTR, implement, interface};
+
+    /// What the notification callbacks return: Core Audio expects success.
+    const S_OK: HRESULT = HRESULT(0);
 
     /// CLSID of the policy-config class object that implements `IPolicyConfig`.
     const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
@@ -118,6 +121,27 @@ mod imp {
         }
     }
 
+    /// The value a COM call writes through its out-pointer, or the call's error.
+    fn out_value<T: Default>(call: impl FnOnce(*mut T) -> HRESULT) -> windows_core::Result<T> {
+        let mut value = T::default();
+        call(&mut value).map(|| value)
+    }
+
+    /// [`out_value`] for calls that return an interface. A null pointer from a call
+    /// that reported success counts as an error too.
+    fn out_interface<T>(call: impl FnOnce(*mut Option<T>) -> HRESULT) -> windows_core::Result<T> {
+        out_value(call)?.ok_or_else(Error::empty)
+    }
+
+    /// The endpoint id of a device.
+    ///
+    /// SAFETY: COM must be initialized on the calling thread.
+    unsafe fn device_id(device: &IMMDevice) -> windows_core::Result<String> {
+        // SAFETY: COM is initialized (caller contract), and `GetId` hands over a
+        // COM-allocated, NUL-terminated string.
+        unsafe { out_value(|id| device.GetId(id)).map(|id| take_pwstr(id)) }
+    }
+
     /// Read a `PWSTR` returned by Core Audio into an owned `String` and free the
     /// COM-allocated buffer.
     ///
@@ -158,10 +182,11 @@ mod imp {
         // is a VT_LPWSTR PROPVARIANT, so `pwszVal` is only read after checking
         // `vt`; the guard frees the string after it's copied into a `String`.
         unsafe {
-            let store = device.OpenPropertyStore(STGM_READ as u32).ok()?;
-            let prop = PropVariant(store.GetValue(&PKEY_Device_FriendlyName).ok()?);
+            let store = out_interface(|p| device.OpenPropertyStore(STGM_READ as u32, p)).ok()?;
+            let prop =
+                PropVariant(out_value(|p| store.GetValue(&PKEY_Device_FriendlyName, p)).ok()?);
             let value = &prop.0.Anonymous.Anonymous;
-            if value.vt.0 != VT_LPWSTR as u16 {
+            if value.vt != VT_LPWSTR as u16 {
                 return None;
             }
             value
@@ -184,22 +209,21 @@ mod imp {
 
             // The current default; used only to flag the active row. A missing
             // default (no output at all) is not an error.
-            let default_id = enumerator
-                .GetDefaultAudioEndpoint(eRender, eConsole)
-                .ok()
-                .and_then(|d| d.GetId().ok())
-                .map(|p| take_pwstr(p))
-                .unwrap_or_default();
+            let default_id =
+                out_interface(|p| enumerator.GetDefaultAudioEndpoint(eRender, eConsole, p))
+                    .and_then(|d| device_id(&d))
+                    .unwrap_or_default();
 
-            let collection = enumerator
-                .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE as u32)
-                .map_err(|e| e.to_string())?;
-            let count = collection.GetCount().map_err(|e| e.to_string())?;
+            let collection = out_interface(|p| {
+                enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE as u32, p)
+            })
+            .map_err(|e| e.to_string())?;
+            let count = out_value(|p| collection.GetCount(p)).map_err(|e| e.to_string())?;
 
             let mut out = Vec::with_capacity(count as usize);
             for i in 0..count {
-                let device = collection.Item(i).map_err(|e| e.to_string())?;
-                let id = take_pwstr(device.GetId().map_err(|e| e.to_string())?);
+                let device = out_interface(|p| collection.Item(i, p)).map_err(|e| e.to_string())?;
+                let id = device_id(&device).map_err(|e| e.to_string())?;
                 let name = friendly_name(&device).unwrap_or_else(|| id.clone());
                 let is_default = !id.is_empty() && id == default_id;
                 out.push(AudioDevice {
@@ -244,8 +268,9 @@ mod imp {
         unsafe {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL as u32).ok()?;
-            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-            let id = take_pwstr(device.GetId().ok()?);
+            let device =
+                out_interface(|p| enumerator.GetDefaultAudioEndpoint(eRender, eConsole, p)).ok()?;
+            let id = device_id(&device).ok()?;
             let name = friendly_name(&device)?;
             Some((id, name))
         }
@@ -321,30 +346,25 @@ mod imp {
     }
 
     impl IMMNotificationClient_Impl for OutputWatcher_Impl {
-        fn OnDefaultDeviceChanged(
-            &self,
-            flow: EDataFlow,
-            role: ERole,
-            _id: &PCWSTR,
-        ) -> windows_core::Result<()> {
+        fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _id: &PCWSTR) -> HRESULT {
             // Only the console render default drives offload; the other roles
             // fire alongside it on a normal switch and would just double up.
             if flow == eRender && role == eConsole {
                 let _ = self.tx.send(());
             }
-            Ok(())
+            S_OK
         }
-        fn OnDeviceStateChanged(&self, _: &PCWSTR, _: u32) -> windows_core::Result<()> {
-            Ok(())
+        fn OnDeviceStateChanged(&self, _: &PCWSTR, _: u32) -> HRESULT {
+            S_OK
         }
-        fn OnDeviceAdded(&self, _: &PCWSTR) -> windows_core::Result<()> {
-            Ok(())
+        fn OnDeviceAdded(&self, _: &PCWSTR) -> HRESULT {
+            S_OK
         }
-        fn OnDeviceRemoved(&self, _: &PCWSTR) -> windows_core::Result<()> {
-            Ok(())
+        fn OnDeviceRemoved(&self, _: &PCWSTR) -> HRESULT {
+            S_OK
         }
-        fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> windows_core::Result<()> {
-            Ok(())
+        fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> HRESULT {
+            S_OK
         }
     }
 
