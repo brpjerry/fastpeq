@@ -58,9 +58,7 @@ pub fn capture_current(
     Ok(())
 }
 
-/// Delete a preset. Resolves to its undo handles: the id of its `delete`
-/// history revision (`null` when nothing could be snapshotted) and its parked
-/// variants, if it had any.
+/// Delete a preset. Resolves to its undo handles, for `restore_preset`.
 #[tauri::command]
 pub fn delete_preset(
     app: AppHandle,
@@ -84,16 +82,15 @@ pub fn rename_preset(
     Ok(())
 }
 
-/// Restore a preset-history revision into the preset file — the undo-delete
-/// path, and later the history browser's Restore.
+/// Undo a preset delete, variants and their selection included.
 #[tauri::command]
-pub fn restore_revision(
+pub fn restore_preset(
     app: AppHandle,
     state: State<'_, AppState>,
     name: String,
-    id: String,
+    receipt: DeleteReceipt,
 ) -> Result<(), String> {
-    state.restore_revision(&name, &id)?;
+    state.restore_preset(&name, &receipt)?;
     let _ = tray::refresh(&app);
     Ok(())
 }
@@ -289,20 +286,6 @@ pub fn rename_variant(
     to: String,
 ) -> Result<(), String> {
     state.rename_variant(&name, &from, &to)?;
-    let _ = tray::refresh(&app);
-    Ok(())
-}
-
-/// Undo-delete's second half: bring a deleted preset's parked variants back
-/// (`archive` is the handle from `delete_preset`'s receipt).
-#[tauri::command]
-pub fn restore_variants(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    name: String,
-    archive: String,
-) -> Result<(), String> {
-    state.restore_variants(&name, &archive)?;
     let _ = tray::refresh(&app);
     Ok(())
 }

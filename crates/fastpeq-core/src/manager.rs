@@ -59,23 +59,24 @@ pub struct VariantSet {
 }
 
 /// What [`Manager::delete_preset`] set aside, so the UI's Undo can bring all
-/// of it back: the preset's own `delete` revision, and its variants directory.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// of it back ([`Manager::restore_preset`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteReceipt {
-    /// The undo handle for the preset file, or `None` when nothing could be
-    /// snapshotted (the UI offers no Undo then).
+    /// The preset's archived file, or `None` when there was no file.
+    pub file: Option<String>,
+    /// The `delete` revision, which stands in for the file should that be gone.
+    /// `None` when nothing could be snapshotted.
     pub revision: Option<String>,
     /// The parked variants, when the preset had any.
     pub variants: Option<ArchivedVariants>,
 }
 
 /// A deleted preset's variants, parked in the history archive.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchivedVariants {
-    /// The handle [`Manager::restore_variants`] takes.
+    /// The archived directory.
     pub archive: String,
-    /// Which variant was selected when the preset was deleted, so the undo can
-    /// re-select it.
+    /// Which variant was selected when the preset was deleted.
     pub selected: Option<String>,
 }
 
@@ -194,12 +195,11 @@ impl Manager {
 
     /// Delete a preset (and its category) by moving its exact source file into
     /// the hidden history archive, and parking its variants directory there
-    /// too. The receipt carries the undo handles: the normalized `delete`
-    /// snapshot's id (`None` when there was nothing to snapshot or history
-    /// recording was unavailable — the UI then offers no Undo instead of a dead
-    /// button) and the parked variants. A delete that fails part-way leaves
-    /// the preset whole: the variants are parked first (nothing has moved if
-    /// that fails) and come back if the preset file then cannot be archived.
+    /// too. The receipt carries the undo handles: that file, the normalized
+    /// `delete` snapshot's id and the parked variants. A delete that fails
+    /// part-way leaves the preset whole: the variants are parked first (nothing
+    /// has moved if that fails) and come back if the preset file then cannot be
+    /// archived.
     pub fn delete_preset(&self, name: &str) -> io::Result<DeleteReceipt> {
         let source = self.store.path_for(name)?;
         let history = self.history();
@@ -218,17 +218,21 @@ impl Manager {
         } else {
             None
         };
-        if let Err(e) = history.archive_preset(name, &source) {
-            if let Some(parked) = &variants
-                && let Err(back) = history.unarchive_variants(name, &parked.archive, &variants_dir)
-            {
-                return Err(io::Error::other(format!(
-                    "{e}; and the variants could not be moved back from {}: {back}",
-                    parked.archive
-                )));
+        let file = match history.archive_preset(name, &source) {
+            Ok(file) => file,
+            Err(e) => {
+                if let Some(parked) = &variants
+                    && let Err(back) =
+                        history.unarchive_variants(name, &parked.archive, &variants_dir)
+                {
+                    return Err(io::Error::other(format!(
+                        "{e}; and the variants could not be moved back from {}: {back}",
+                        parked.archive
+                    )));
+                }
+                return Err(e);
             }
-            return Err(e);
-        }
+        };
         // Everything has moved: the receipt must reach the caller even if the
         // sidecar cannot be rewritten. A stale entry there is harmless — it
         // names a variant whose directory is gone, so nothing resolves it.
@@ -237,7 +241,69 @@ impl Manager {
         if map.remove(name).is_some() {
             self.write_categories(&map)?;
         }
-        Ok(DeleteReceipt { revision, variants })
+        Ok(DeleteReceipt {
+            file,
+            revision,
+            variants,
+        })
+    }
+
+    /// Undo a preset delete: move the exact file back, and its variants with the
+    /// selection they had. Should the file be gone from the archive, the `delete`
+    /// revision takes its place, with what a snapshot leaves out: the master
+    /// preamp (recomputed) and 0 dB filters. Variants that are gone stay gone. A
+    /// preset that has the name by now is not clobbered. The caller restores the
+    /// category.
+    pub fn restore_preset(&self, name: &str, receipt: &DeleteReceipt) -> io::Result<()> {
+        let target = self.store.path_for(name)?;
+        if target.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("preset already exists: {name}"),
+            ));
+        }
+        // The variants first: a directory with a file in use can't move, and then
+        // nothing has.
+        let mut selected = None;
+        if let Some(parked) = &receipt.variants {
+            match self.restore_variants(name, &parked.archive) {
+                Ok(()) => selected = parked.selected.as_deref(),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let history = self.history();
+        let moved = match &receipt.file {
+            Some(file) => history.unarchive_file(name, file, &target),
+            None => Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("nothing left to restore: {name}"),
+            )),
+        };
+        match (moved, &receipt.revision) {
+            (Ok(()), _) => {
+                // Everything is back by now, so losing the mark is no failure.
+                if let Some(variant) = selected {
+                    let _ = self.set_selected(name, Some(variant));
+                }
+            }
+            (Err(e), Some(revision)) if e.kind() == io::ErrorKind::NotFound => {
+                let snapshot = history.load(name, revision)?;
+                self.store.save(name, &with_recomputed_preamp(snapshot))?;
+                // The variant's own file is exact, so it beats the snapshot.
+                if let Some(variant) = selected
+                    && self.store.variant_exists(name, variant)
+                {
+                    self.select_variant(name, variant)?;
+                }
+            }
+            (Err(e), _) => return Err(e),
+        }
+        // Invariant 2, which takes the `delete` revision: it is a preset again.
+        if let Ok(restored) = self.store.load(name) {
+            log_history(history.remove_matching(name, &restored));
+        }
+        Ok(())
     }
 
     pub fn rename_preset(&self, from: &str, to: &str) -> io::Result<()> {
@@ -517,8 +583,8 @@ impl Manager {
         Ok(())
     }
 
-    /// Undo-delete's second half: move a deleted preset's parked variants back
-    /// under `name` (see [`DeleteReceipt`]). The caller then re-selects.
+    /// Move a deleted preset's parked variants back under `name` (see
+    /// [`DeleteReceipt`]), none of them selected.
     pub fn restore_variants(&self, name: &str, archive: &str) -> io::Result<()> {
         let target = self.store.variants_dir(name)?;
         self.history().unarchive_variants(name, archive, &target)

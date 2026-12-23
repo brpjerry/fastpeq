@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { render, fireEvent, cleanup, waitFor } from "@testing-library/svelte";
 import { emit } from "@tauri-apps/api/event";
+import { tick } from "svelte";
 import * as api from "./lib/api";
 import { ACCENTS } from "./lib/theme";
 import {
@@ -107,14 +108,13 @@ vi.mock("./lib/api", () => {
     applyPreset: ok(),
     toggleBypass: ok(),
     captureCurrent: ok(),
-    deletePreset: vi.fn(() => Promise.resolve({ revision: null, variants: null })),
-    restoreRevision: ok(),
+    deletePreset: vi.fn(() => Promise.resolve({ file: null, revision: null, variants: null })),
+    restorePreset: ok(),
     createVariant: ok(),
     selectVariant: ok(),
     deleteVariant: vi.fn(() => Promise.resolve(null)),
     restoreVariant: ok(),
     renameVariant: ok(),
-    restoreVariants: ok(),
     renamePreset: ok(),
     setCategory: ok(),
     savePreset: ok(),
@@ -1067,6 +1067,7 @@ describe("App preset preview", () => {
   it("deletes through the same archival path as the row's X, with Undo", async () => {
     withLibrary();
     vi.mocked(api.deletePreset).mockResolvedValue({
+      file: "Sennheiser HD600.txt",
       revision: "1783300512345-delete",
       variants: null,
     });
@@ -1086,13 +1087,184 @@ describe("App preset preview", () => {
   });
 });
 
-describe("App undo-delete", () => {
-  it("offers Undo when delete returns a revision, and restores on click", async () => {
+describe("App unsaved changes while Settings or Hotkeys takes the editor's place", () => {
+  const peak = (gain: number): api.Config => ({
+    lines: [
+      {
+        kind: "Filter",
+        value: {
+          enabled: true,
+          kind: "Peak",
+          freq: 120,
+          gain,
+          q: 1.2,
+          slope: null,
+          index: 1,
+          channel: { kind: "both" },
+        },
+      },
+    ],
+  });
+  const gain = (c: HTMLElement) =>
+    c.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
+  const save = (c: HTMLElement) => c.querySelector<HTMLButtonElement>(".actions .primary")!;
+  const page = (c: HTMLElement, button: string) => fireEvent.click(c.querySelector(button)!);
+  /** The gain of the band that plays. */
+  const live = () => {
+    const [config] = vi.mocked(api.applyLive).mock.calls.at(-1)!;
+    const band = config.lines.find((l) => l.kind === "Filter");
+    return band?.kind === "Filter" ? band.value.gain : null;
+  };
+
+  /** The HD600 with its one band turned from 2 to 5 dB. */
+  async function edited() {
     withLibrary();
-    vi.mocked(api.deletePreset).mockResolvedValue({
+    vi.mocked(api.activePreset).mockResolvedValue("Sennheiser HD600");
+    vi.mocked(api.getPreset).mockResolvedValue(peak(2));
+    const { container } = render(App);
+    await waitFor(() => expect(gain(container)).toBeTruthy());
+    await fireEvent.input(gain(container), { target: { value: "4" } });
+    await fireEvent.input(gain(container), { target: { value: "5" } });
+    return container;
+  }
+  afterEach(() => {
+    vi.mocked(api.getPreset).mockResolvedValue({ lines: [] });
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it.each([
+    ["Settings", [".gear", ".gear"]],
+    ["Hotkeys", [".kbd-btn", ".kbd-btn"]],
+    ["one after the other", [".gear", ".kbd-btn", ".kbd-btn"]],
+  ])("are back afterward, and still what plays (%s)", async (_, visits) => {
+    const container = await edited();
+    for (const button of visits) {
+      await page(container, button);
+      expect(live()).toBe(5); // also the last step of a drag, which waits its turn
+    }
+    await waitFor(() => expect(gain(container)?.value).toBe("5"));
+    expect(save(container).disabled).toBe(false);
+
+    // Undo still knows the way back to what is saved.
+    await fireEvent.click(container.querySelector("[aria-label='Undo']")!);
+    expect(gain(container).value).toBe("2");
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("are what plays again when a compare with the saved version was on", async () => {
+    const container = await edited();
+    await waitFor(() => expect(live()).toBe(5)); // the edit has landed
+    await fireEvent.click(container.querySelector(".compare-btn")!);
+    expect(live()).toBe(2);
+    await page(container, ".gear");
+    expect(live()).toBe(5);
+    await page(container, ".gear");
+    await waitFor(() => expect(gain(container)?.value).toBe("5"));
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("wait on while the preset's file can't be read", async () => {
+    const container = await edited();
+    await page(container, ".gear");
+    vi.mocked(api.getPreset).mockRejectedValueOnce("locked");
+    await page(container, ".gear");
+    await waitFor(() => expect(container.querySelector(".load-failed")).toBeTruthy());
+    await page(container, ".kbd-btn");
+    await page(container, ".kbd-btn");
+    await waitFor(() => expect(gain(container)?.value).toBe("5"));
+    expect(save(container).disabled).toBe(false);
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("wait on when the editor is left again before its preset was read", async () => {
+    const container = await edited();
+    setAutoPreamp(true); // makes an editor write what it loaded
+    try {
+      await page(container, ".gear");
+      let read = (_: api.Config) => {};
+      vi.mocked(api.getPreset).mockReturnValueOnce(new Promise((done) => (read = done)));
+      await page(container, ".gear");
+      await page(container, ".kbd-btn");
+      vi.mocked(api.applyLive).mockClear();
+      read(peak(2));
+      await new Promise((r) => setTimeout(r));
+      expect(api.applyLive).not.toHaveBeenCalled();
+
+      await page(container, ".kbd-btn");
+      await waitFor(() => expect(gain(container)?.value).toBe("5"));
+      expect(save(container).disabled).toBe(false);
+    } finally {
+      setAutoPreamp(false);
+    }
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("stay with their preset when the presets folder changes", async () => {
+    const container = await edited();
+    await page(container, ".gear");
+    const folder = async (names: string[], saved: number) => {
+      vi.mocked(api.listPresets).mockResolvedValue(names);
+      vi.mocked(api.activePreset).mockResolvedValue(names[0]);
+      vi.mocked(api.getPreset).mockClear().mockResolvedValue(peak(saved));
+      vi.mocked(api.getTone).mockClear();
+      listeners["fastpeq:changed"]({ payload: null });
+      await waitFor(() => expect(api.getTone).toHaveBeenCalled());
+      await tick();
+    };
+    // A folder with a preset of that name: they are unsaved changes to that one.
+    await folder(["Sennheiser HD600"], 3);
+    await page(container, ".gear");
+    await waitFor(() => expect(gain(container)?.value).toBe("5"));
+    expect(save(container).disabled).toBe(false);
+
+    // One where it can't be edited here: they wait, and are back with the next.
+    await page(container, ".gear");
+    await folder(["Sennheiser HD600"], 3);
+    const sections = ["Device: Speakers", "Device: Headphones"].map(
+      (value) => ({ kind: "Raw", value }) as const,
+    );
+    vi.mocked(api.getPreset).mockResolvedValueOnce({ lines: [...sections, ...peak(4).lines] });
+    await page(container, ".gear");
+    await waitFor(() => expect(gain(container)?.value).toBe("4"));
+    expect(save(container).disabled).toBe(true);
+    await page(container, ".gear");
+    await page(container, ".gear");
+    await waitFor(() => expect(gain(container)?.value).toBe("5"));
+
+    // One without it, then another with it: nothing is left to put on that one.
+    await page(container, ".gear");
+    await folder(["64 Audio U12t"], 1);
+    await folder(["Sennheiser HD600"], 3);
+    await page(container, ".gear");
+    await waitFor(() => expect(gain(container)?.value).toBe("3"));
+    expect(save(container).disabled).toBe(true);
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("are gone once a preset was loaded meanwhile, like without the visit", async () => {
+    const container = await edited();
+    await page(container, ".gear");
+    const id = addHotkey();
+    updateHotkey(id, { action: "preset", preset: "Sennheiser HD600" });
+    vi.mocked(api.applyPreset).mockClear();
+    listeners["hotkey-pressed"]({ payload: id });
+    await waitFor(() => expect(api.applyPreset).toHaveBeenCalled());
+    removeHotkey(id);
+    await page(container, ".gear");
+    await waitFor(() => expect(gain(container)?.value).toBe("2"));
+    expect(save(container).disabled).toBe(true);
+  });
+});
+
+describe("App undo-delete", () => {
+  it("offers Undo after a delete, and restores all of the preset on click", async () => {
+    withLibrary();
+    const receipt = {
+      file: "Sennheiser HD600.txt",
       revision: "1783300512345-delete",
-      variants: null,
-    });
+      variants: { archive: ".variants-1783300512345", selected: "Dekoni" },
+    };
+    vi.mocked(api.deletePreset).mockResolvedValue(receipt);
     const { container } = render(App);
     await waitFor(() => expect(rows(container).length).toBe(2));
 
@@ -1105,7 +1277,7 @@ describe("App undo-delete", () => {
     await fireEvent.click(undo);
 
     await waitFor(() =>
-      expect(api.restoreRevision).toHaveBeenCalledWith("Sennheiser HD600", "1783300512345-delete"),
+      expect(api.restorePreset).toHaveBeenCalledWith("Sennheiser HD600", receipt),
     );
     // The category captured before the delete is re-applied on undo.
     await waitFor(() =>
@@ -1118,10 +1290,10 @@ describe("App undo-delete", () => {
     expect(container.querySelector(".toast-action")).toBeNull();
   });
 
-  it("shows a plain toast (no dead Undo button) when nothing was snapshotted", async () => {
+  it("shows a plain toast (no dead Undo button) when nothing was set aside", async () => {
     withLibrary();
-    vi.mocked(api.deletePreset).mockResolvedValue({ revision: null, variants: null });
-    vi.mocked(api.restoreRevision).mockClear(); // call counts persist across tests here
+    vi.mocked(api.deletePreset).mockResolvedValue({ file: null, revision: null, variants: null });
+    vi.mocked(api.restorePreset).mockClear(); // call counts persist across tests here
     const { container } = render(App);
     await waitFor(() => expect(rows(container).length).toBe(2));
 
@@ -1129,7 +1301,7 @@ describe("App undo-delete", () => {
     await waitFor(() => expect(container.querySelector(".toast")).toBeTruthy());
     expect(container.querySelector(".toast")!.textContent).toContain("Deleted");
     expect(container.querySelector(".toast-action")).toBeNull();
-    expect(api.restoreRevision).not.toHaveBeenCalled();
+    expect(api.restorePreset).not.toHaveBeenCalled();
   });
 
   // The deleted preset's view state (imported measurement, target, offset) is
@@ -1141,6 +1313,7 @@ describe("App undo-delete", () => {
     async function deleteHd600() {
       withLibrary();
       vi.mocked(api.deletePreset).mockResolvedValue({
+        file: "Sennheiser HD600.txt",
         revision: "1783300512345-delete",
         variants: null,
       });
@@ -1686,36 +1859,5 @@ describe("App sub-presets", () => {
     await fireEvent.click(gear);
     await waitFor(() => expect(rows(container).length).toBe(2));
     expect(rowFor(container, "Sennheiser HD650").querySelector(".variants")).toBeTruthy();
-  });
-
-  it("undoing a preset delete brings its variants back and re-selects", async () => {
-    withVariants();
-    vi.mocked(api.deletePreset).mockResolvedValue({
-      revision: "1783300512345-delete",
-      variants: { archive: ".variants-1783300512345", selected: "Dekoni" },
-    });
-    vi.mocked(api.restoreVariants).mockClear();
-    const { container } = render(App);
-    await waitFor(() => expect(rows(container).length).toBe(2));
-
-    await fireEvent.click(rowFor(container, "Sennheiser HD600").querySelector(".danger.icon")!);
-    await waitFor(() => expect(container.querySelector(".toast-action")).toBeTruthy());
-    await fireEvent.click(container.querySelector(".toast-action")!);
-
-    await waitFor(() =>
-      expect(api.restoreRevision).toHaveBeenCalledWith("Sennheiser HD600", "1783300512345-delete"),
-    );
-    await waitFor(() =>
-      expect(api.restoreVariants).toHaveBeenCalledWith(
-        "Sennheiser HD600",
-        ".variants-1783300512345",
-      ),
-    );
-    await waitFor(() =>
-      expect(api.selectVariant).toHaveBeenCalledWith("Sennheiser HD600", "Dekoni"),
-    );
-    await waitFor(() =>
-      expect(container.querySelector(".toast")!.textContent).toContain("Restored"),
-    );
   });
 });

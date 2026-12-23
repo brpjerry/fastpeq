@@ -94,7 +94,8 @@ general mechanism.
 - **`op` records what displaced the content:**
   - `save` — overwritten by a Save (or by "Save current" capture over an
     existing name).
-  - `delete` — the preset was deleted; this snapshot *is* the undo-delete.
+  - `delete` — the preset or one of its variants was deleted. Undo brings back
+    the exact file, and for a preset falls back to this snapshot if that is gone.
   - `restore` — overwritten by restoring an older revision (so a restore is
     itself undoable).
 - **Writes are atomic** via the existing temp-file + rename writer.
@@ -131,7 +132,8 @@ All in `Manager` (crates/fastpeq-core), the same layer that keeps
 | `save_preset` over an existing file | Record the prior content (normalized) as `save` — **skipped when its normalized form matches the new content** (no snapshot spam from re-saves), and any older revision it duplicates is removed (uniqueness invariant above). |
 | `save_preset`, file absent | Nothing (imports and new presets have no prior state). |
 | `save_preset` or `restore_revision` over a file that can't be read as text (another encoding, locked) | It has no normal form to record, so its exact bytes are copied to `.history/.deleted/<name>/` before the write — the selected sub-preset's file, which is written along, likewise. If a copy can't be made, the operation fails and both files stay as they are (a copy already made of the other one stays in the archive). A sub-preset's file that is still readable is recorded in the preset's place. |
-| `delete_preset` | Record the prior content (normalized) as `delete` for Undo, then move the exact preset file into `.history/.deleted/<name>/` (collision-safe, so repeated deletions retain every source file). |
+| `delete_preset` | Record the prior content (normalized) as `delete`, then move the exact preset file into `.history/.deleted/<name>/` (collision-safe, so repeated deletions retain every source file). |
+| `restore_preset` (undo a delete) | Move the exact file back, and its variants. Only if the file is gone from the archive is the `delete` revision restored in its place (master preamp recomputed, no-op filters gone). The `delete` revision is removed: it matches the live preset again (invariant 2). |
 | `rename_preset` | Rename `.history/<from>/` → `.history/<to>/` (merge file-by-file if the target dir exists — e.g. renaming onto a previously-deleted name). No snapshot; content didn't change. |
 | `restore_revision` (new) | Record the *current* content (if any) as `restore`, then write the revision back to `<name>.txt` with the master preamp recomputed (anti-clip over the restored bands). The restored revision file itself is removed once it matches the live preset (invariant 2). |
 
@@ -176,6 +178,7 @@ pub fn normalize(config: &Config) -> Config;
 ```
 
 `Manager` gains `restore_revision(name, id) -> io::Result<()>`,
+`restore_preset(name, receipt) -> io::Result<()>`,
 `preset_history(name)`, and `load_revision(name, id) -> io::Result<Config>`
 (parsed, for the preview ghost). History failures on the record path should
 be **non-fatal to the user's operation** (log-and-continue): a save must
@@ -189,8 +192,8 @@ is in it is unknown, so it is never overwritten without its copy.
 | --- | --- |
 | `preset_history(name) -> Vec<{id, savedAtMs, op}>` | For the history browser. |
 | `get_revision(name, id) -> Config` | Parsed, for the curve ghost preview. |
-| `restore_revision(name, id)` | Restores; invalidates the active-preset cache; refreshes the tray. |
-| `delete_preset` (existing) | Return type becomes `Option<String>` — the id of the `delete` revision — so the undo toast can restore precisely what it deleted without a follow-up query. |
+| `restore_preset(name, receipt)` | Undoes a delete; invalidates the active-preset cache; refreshes the tray. |
+| `delete_preset` (existing) | Returns a receipt — the archived file, the id of the `delete` revision, the parked variants — so the undo toast can restore precisely what it deleted without a follow-up query. |
 
 ### Version tags
 
@@ -223,13 +226,12 @@ Replaces the "confirm delete" idea entirely:
    state instead of clearing immediately — `clearPresetView(name)` moves to
    toast expiry (a leaked entry on hard quit is harmless and idempotent to
    re-clear later).
-2. `deletePreset` returns the revision id; the toast shows
+2. `deletePreset` returns the receipt; the toast shows
    **Deleted "name" — Undo** for ~8 s (the current `flash()` becomes an
    action-capable toast: message + optional button + configurable timeout —
    one small component, reused later for other undoable actions).
-3. Undo → `restore_revision(name, id)`, re-`setCategory`, re-set the view
-   entry (new `restorePresetView(name, entry)` beside the existing
-   rename/clear helpers), `reload()`.
+3. Undo → `restore_preset(name, receipt)`, re-`setCategory`, `reload()`. The view
+   entry is still there: taking the action skips its cleanup.
 
 ### Phase 3 — loudness-matched compare · effort M
 
@@ -277,10 +279,9 @@ and everything built on it (the history preview in Phase 4):
   plays live and lights Save, but nothing reaches the preset file until Save
   is clicked (and Ctrl+Z can take it back, unless the preset's own file could
   not be read: there is nothing to go back to then). The master preamp is
-  recomputed, not replayed. Undo-delete is the exception: there is no editor state to
-  load into, so it uses the backend `restore_revision`, which writes the file
-  (snapshotting the displaced content first). While previewing, editing is
-  locked — same `comparing`-style lock the editor already has.
+  recomputed, not replayed. (Undo-delete is no such restore: the backend's
+  `restore_preset` puts the deleted file itself back.) While previewing,
+  editing is locked — same `comparing`-style lock the editor already has.
 
 ### Phase 5 (optional, on demand)
 

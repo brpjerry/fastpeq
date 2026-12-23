@@ -5,7 +5,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import * as api from "./lib/api";
-  import Editor from "./lib/Editor.svelte";
+  import Editor, { type EditorDraft } from "./lib/Editor.svelte";
   import Settings from "./lib/Settings.svelte";
   import HotkeysPage from "./lib/HotkeysPage.svelte";
   import TonePanel from "./lib/TonePanel.svelte";
@@ -225,7 +225,10 @@
     active = act;
     isBypassed = byp;
     tone = tn;
-    if (selected && !presets.includes(selected)) selected = null;
+    if (selected && !presets.includes(selected)) {
+      selected = null;
+      draft = null; // a new preset of that name must not get these changes
+    }
     // A preset that disappeared (deleted or renamed elsewhere) can't be previewed.
     if (previewName && !presets.includes(previewName)) previewName = null;
     // Default the editor to the active preset when nothing is selected
@@ -417,9 +420,9 @@
       }
     });
 
-  // Deleting is a single click, so it's undoable: the backend snapshots the
-  // preset into its history and returns the revision id; the toast offers Undo
-  // for a beat. The per-preset view state (imported measurement, target) is
+  // Deleting is a single click, so it's undoable: the backend moves the preset's
+  // files into its archive and returns where they are; the toast offers Undo for
+  // a beat. The per-preset view state (imported measurement, target) is
   // cleared only when the toast expires, so an undo finds it intact.
   const remove = (name: string) =>
     guard(async () => {
@@ -427,7 +430,7 @@
       const receipt = await api.deletePreset(name);
       if (selected === name) selected = null;
       await reload();
-      if (receipt.revision) {
+      if (receipt.file || receipt.revision) {
         showToast(
           {
             text: `Deleted “${name}”`,
@@ -437,23 +440,16 @@
           8000,
         );
       } else {
-        // Nothing was snapshotted (history unavailable) — no dead Undo button.
+        // There was no file left to set aside — no dead Undo button.
         clearPresetView(name);
         flash(`Deleted “${name}”`);
       }
     });
 
-  // Undo brings back the preset file, then its parked variants (re-selecting
-  // the one that was selected, which also restores the exact file rather than
-  // the normalized snapshot), then its category.
+  // Undo brings back the preset with its variants, then its category.
   const undoDelete = (name: string, receipt: api.DeleteReceipt, category: string | null) =>
     guard(async () => {
-      if (!receipt.revision) return;
-      await api.restoreRevision(name, receipt.revision);
-      if (receipt.variants) {
-        await api.restoreVariants(name, receipt.variants.archive);
-        if (receipt.variants.selected) await api.selectVariant(name, receipt.variants.selected);
-      }
+      await api.restorePreset(name, receipt);
       if (category !== null) await api.setCategory(name, category);
       await reload();
       selected = name; // bring the resurrected preset back into the editor
@@ -482,6 +478,14 @@
   }
   const editorSubtitle = $derived(variantSubtitle(selected) ?? null);
   let editor = $state.raw<ReturnType<typeof Editor> | undefined>(undefined); // bind:this
+  // Settings and Hotkeys take the editor's place; its unsaved changes wait here
+  // for it to come back (also while going from one page to the other).
+  let draft = $state.raw<EditorDraft | null>(null);
+  function togglePage(page: "settings" | "hotkeys") {
+    if (editor) draft = editor.takeDraft();
+    showSettings = page === "settings" && !showSettings;
+    showHotkeys = page === "hotkeys" && !showHotkeys;
+  }
 
   // Picking from a row's variant list is the explicit selection: it sticks (the
   // row click and the hotkey load it from now on) and plays right away. The
@@ -722,10 +726,7 @@
       <button
         class="kbd-btn"
         class:on={showHotkeys}
-        onclick={() => {
-          showHotkeys = !showHotkeys;
-          showSettings = false;
-        }}
+        onclick={() => togglePage("hotkeys")}
         aria-label={showHotkeys ? "Back to presets" : "Hotkeys"}
         title={showHotkeys ? "Back to presets" : "Hotkeys"}
       >
@@ -744,10 +745,7 @@
       <button
         class="gear"
         class:on={showSettings}
-        onclick={() => {
-          showSettings = !showSettings;
-          showHotkeys = false;
-        }}
+        onclick={() => togglePage("settings")}
         aria-label={showSettings ? "Back to presets" : "Settings"}
         title={showSettings ? "Back to presets" : "Settings"}
       >
@@ -849,6 +847,7 @@
       <Editor
         bind:this={editor}
         name={selected}
+        bind:draft
         subtitle={editorSubtitle}
         {tone}
         bypassed={isBypassed}
