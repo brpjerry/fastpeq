@@ -1625,17 +1625,16 @@ fn unreadable_preset(presets: &TempDir, manager: &Manager) -> [(PathBuf, Vec<u8>
 // Bugs caught: 0, False positives: 0
 #[test]
 fn writing_over_an_unreadable_preset_keeps_its_exact_files() {
-    let save = |manager: &Manager| manager.save_preset("HD600", &band(2000.0, 5.0));
-    let restore = |manager: &Manager| {
-        let revision = manager.preset_history("HD600").unwrap()[0].id.clone();
-        manager.restore_revision("HD600", &revision)
-    };
-    let writes: [&dyn Fn(&Manager) -> std::io::Result<()>; 2] = [&save, &restore];
-    for write in writes {
+    for restore in [false, true] {
         let (_apo, presets, manager) = history_manager("unreadable");
         let files = unreadable_preset(&presets, &manager);
 
-        write(&manager).unwrap();
+        if restore {
+            let revision = manager.preset_history("HD600").unwrap()[0].id.clone();
+            manager.restore_revision("HD600", &revision).unwrap();
+        } else {
+            manager.save_preset("HD600", &band(2000.0, 5.0)).unwrap();
+        }
 
         let archive = presets.path().join(".history/.deleted/HD600");
         for (path, bytes) in &files {
