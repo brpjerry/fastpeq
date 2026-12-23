@@ -10,7 +10,7 @@
 //     e2e/drivers/msedgedriver.exe (or set MSEDGEDRIVER)
 //   - a debug build: npm run build && cargo build -p fastpeq
 import { browser } from "@wdio/globals";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -32,6 +32,19 @@ const nativeDriver =
 const WEBVIEW_DIR = path.join(DATA_DIR, "webview");
 
 let tauriDriver;
+
+// msedgedriver asks the app for a debugging port through a WEBVIEW2_* environment
+// variable. WebView2 ignores those when the app runs elevated, as everything does
+// on GitHub's Windows runners, and no session ever starts ("DevToolsActivePort file
+// doesn't exist"). The machine-wide policy still counts there, so set the same flag
+// through it. Only on a runner: on a real PC it would stay behind for the installed app.
+// https://learn.microsoft.com/microsoft-edge/webview2/concepts/security#for-an-elevated-host-app-use-appropriate-override-flags
+function allowDebuggingOnRunner() {
+  if (!process.env.GITHUB_ACTIONS) return;
+  const policy = "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
+  const flag = "--remote-debugging-port=0"; // 0: any free port, written to DevToolsActivePort
+  execFileSync("reg", ["add", policy, "/v", path.basename(application), "/d", flag, "/f"]);
+}
 
 export const config = {
   hostname: "127.0.0.1",
@@ -64,6 +77,7 @@ export const config = {
         `msedgedriver not found at ${nativeDriver}. Set MSEDGEDRIVER or drop a build matching the WebView2 runtime there (see e2e/README.md).`,
       );
     }
+    allowDebuggingOnRunner();
     seed();
     fs.mkdirSync(WEBVIEW_DIR, { recursive: true }); // seed() wiped DATA_DIR
   },
