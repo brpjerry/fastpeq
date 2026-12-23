@@ -187,9 +187,8 @@
   // opted out via the switch). None of the forced states overwrite the user's
   // stored preference — they just override the effective behavior while active.
   // A read-only preset is applied as its file has it, so the toggle does nothing.
-  const effectiveAuto = $derived(
-    forceAutoPreamp || (!readOnly && (matchArmed ? !matchOff : autoPreamp)),
-  );
+  const ownAuto = $derived(!readOnly && (matchArmed ? !matchOff : autoPreamp));
+  const effectiveAuto = $derived(forceAutoPreamp || ownAuto);
 
   // Auto-preamp value for a band set: the lowest (≤ 0) master preamp that keeps the
   // summed boost — those bands plus the global tone overlay — from clipping.
@@ -297,8 +296,14 @@
   // The combined attenuation actually applied — both stages under offload, else just
   // the APO preamp. Drives the curve + clip check.
   const livePreamp = $derived(offloadActive ? apoPreamp + hwPregain : apoPreamp);
-  // The device pregain to send with a live preview (`null` = no offload).
-  const livePregain = $derived(offloadActive ? hwPregain : null);
+  // The device's part to send with a live preview (`null` = no offload). Should the
+  // device go away, the preamp becomes what the single slider shows without one,
+  // and offload no longer forces Auto Preamp on.
+  const deviceStage = $derived.by<api.DeviceStage | null>(() => {
+    if (!offloadActive) return null;
+    const total = ownAuto ? computeAutoPreamp() : totalPreamp;
+    return { pregain: hwPregain, totalPreamp: round1(total - (matchInfo?.aOffset ?? 0)) };
+  });
 
   // Master preamp slider (off offload): sets the total directly.
   function setMasterPreamp(v: number) {
@@ -313,10 +318,11 @@
     totalPreamp = round1(v + dev);
     schedule();
   }
-  // Device slider: shift the total by the same amount so the APO stage holds steady,
-  // and remember the override.
+  // Device slider: keep the APO stage as it is and remember the override. The total
+  // follows from the two: it may have been higher, as APO's stage never goes above
+  // its anti-clip value.
   function setDevicePreamp(v: number) {
-    totalPreamp = round1(totalPreamp + (v - hwPregain));
+    totalPreamp = round1(apoPreamp + v);
     deviceManual = v;
     schedule();
   }
@@ -418,7 +424,7 @@
   // dragging, with a guaranteed trailing write so the final value always lands.
   const applyThrottle = createTrailingThrottle(() => {
     api
-      .applyLive(buildConfig(false), livePregain) // live preview -> config.txt only
+      .applyLive(buildConfig(false), deviceStage) // live preview -> config.txt only
       .then(() => {
         err = "";
         onApplied(name); // keep the active highlight on the preset being edited
@@ -429,7 +435,7 @@
   // Device-side state (the offloaded bands + pregain) — tells whether a press
   // actually changed what the device runs.
   const deviceStateSig = $derived(
-    JSON.stringify([livePregain, hwBands.map((b) => [b.kind, b.freq, b.gain, b.q, b.slope])]),
+    JSON.stringify([deviceStage?.pregain, hwBands.map((b) => [b.kind, b.freq, b.gain, b.q, b.slope])]),
   );
 
   // A commit-to-apply device (the DHA15) only latches EQ/pregain on a flash commit,
@@ -443,7 +449,7 @@
     if (!hwCommitToApply || !offloadActive || loading || comparing || locked) return;
     committing = true;
     // The edit itself already went live, so this has nothing to end a bypass for.
-    api.applyLive(buildConfig(false), livePregain, true, true).catch((e) => (err = String(e)));
+    api.applyLive(buildConfig(false), deviceStage, true, true).catch((e) => (err = String(e)));
     if (commitLock) clearTimeout(commitLock);
     commitLock = setTimeout(() => (committing = false), hwCommitDelay);
   }
@@ -662,9 +668,9 @@
   const toggleCompare = () => setCompare(!comparing);
   // Esc ends the whole session, not just the B audition.
   function exitCompare() {
-    setCompare(false);
-    matchArmed = false;
+    matchArmed = false; // first: what goes live again is no longer matched
     matchOff = false;
+    setCompare(false);
   }
 
   // ── Version tags ────────────────────────────────────────────────────────────
@@ -842,9 +848,11 @@
     for (const r of rawLines) lines.push({ kind: "Raw", value: r });
     // Save writes the master preamp (the source of truth — req 6). A live preview
     // under offload writes only the APO-stage preamp; the device pregain rides
-    // alongside via `apply_live`'s `pregain` argument.
+    // alongside via `apply_live`'s `device` argument.
     const p = forSave ? totalPreamp : offloadActive ? apoPreamp : livePreamp;
-    if (hadPreamp || p !== 0) {
+    // There the backend may have to raise software's share to the whole preamp, so
+    // the line is always in its place.
+    if (hadPreamp || p !== 0 || (!forSave && offloadActive)) {
       lines.push({ kind: "Preamp", value: { gain: p, channel: { kind: "both" } } });
     }
     // Balance is a one-sided preamp trim on the attenuated channel.
@@ -893,7 +901,7 @@
   export function reassertLive() {
     if (loading || comparing || locked) return;
     if (!effectiveAuto && !offloadActive) return;
-    api.applyLive(buildConfig(false), livePregain, false, true).catch((e) => (err = String(e)));
+    api.applyLive(buildConfig(false), deviceStage, false, true).catch((e) => (err = String(e)));
   }
 
   // Auto Preamp's master gain has to account for the global tone overlay, but the
@@ -997,17 +1005,22 @@
       await api.savePreset(name, config);
       savedConfig = config; // the new baseline for A/B compare
       dirty = false;
+      const wasMatched = matchArmed;
       matchArmed = false; // A and B are one again — the matching session is over
       matchOff = false;
       err = "";
       onSaved?.();
-      if (restoredTag && eqKey() !== tagBaseKey) {
+      const tagIsOld = restoredTag !== "" && eqKey() !== tagBaseKey;
+      if (tagIsOld) {
         // The content moved on: the tag stayed on the displaced version's
         // snapshot (the backend record keeps it) — scrub it from the live
         // config.txt too, so the new content doesn't wear an old name.
         restoredTag = "";
         tagBaseKey = "";
-        api.applyLive(buildConfig(false), livePregain, false, true).catch((e) => (err = String(e)));
+      }
+      // The live preamp was the matched one until now.
+      if (tagIsOld || wasMatched) {
+        api.applyLive(buildConfig(false), deviceStage, false, true).catch((e) => (err = String(e)));
       }
     } catch (e) {
       err = String(e);

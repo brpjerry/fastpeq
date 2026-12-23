@@ -1089,6 +1089,116 @@ describe("Editor", () => {
     expect((preamp!.value as { gain: number }).gain).toBeLessThan(0);
   });
 
+  // The backend falls back to this preamp when the device goes away.
+  describe("the preamp an edit needs without the device", () => {
+    const masterOf = (config: Config) =>
+      config.lines.find((l) => l.kind === "Preamp" && l.value.channel.kind === "both")?.value as
+        | { gain: number }
+        | undefined;
+    /** The last live write as the backend gets it. */
+    const lastArgs = () => {
+      const [config, device] = vi.mocked(api.applyLive).mock.calls.at(-1)!;
+      return JSON.parse(JSON.stringify({ config, device })) as {
+        config: Config;
+        device: api.DeviceStage | null;
+      };
+    };
+    /** The last live write's two shares of the preamp, and the one for software alone. */
+    const lastWrite = () => {
+      const { config, device } = lastArgs();
+      return { software: masterOf(config)?.gain, ...device! };
+    };
+    const write = async (act: () => Promise<unknown>) => {
+      vi.mocked(api.applyLive).mockClear();
+      await act();
+      await waitFor(() => expect(api.applyLive).toHaveBeenCalled());
+      return lastWrite();
+    };
+    /** An editor whose first band runs on the device. */
+    async function offloading(preset: Config, props = {}) {
+      setAutoPreamp(false); // the persisted switch can leak between tests
+      vi.mocked(api.offloadSelection).mockResolvedValue([0]);
+      const { container } = renderEditor(preset, { offloadActive: true, ...props });
+      await waitFor(() => expect(container.querySelector(".status.hw")).toBeTruthy());
+      const slide = (selector: string, value: string) => () =>
+        fireEvent.input(container.querySelector(`${selector} input[type='range']`)!, {
+          target: { value },
+        });
+      return { container, slide };
+    }
+    const twoBands = cfg(-6, [
+      [100, 4, 1],
+      [8000, 3, 1],
+    ]);
+
+    // Bugs caught: 0, False positives: 0
+    it("is the preset's own, or with Auto Preamp the one for all bands", async () => {
+      const { slide } = await offloading(twoBands);
+      const manual = await write(slide(".field.gain", "4.5"));
+      expect(manual.pregain).toBeLessThan(0);
+      expect(manual.software).toBeGreaterThan(-6);
+      expect(manual.totalPreamp).toBe(-6);
+
+      setAutoPreamp(true);
+      try {
+        const auto = await write(slide(".field.gain", "5"));
+        expect(auto.software).toBe(-3); // the 8 kHz band is all it runs
+        expect(auto.totalPreamp).toBe(-5);
+      } finally {
+        setAutoPreamp(false);
+      }
+    });
+
+    // Bugs caught: 0, False positives: 0
+    it("is the preset's own when only the device's mode forces Auto Preamp", async () => {
+      const { slide } = await offloading(twoBands, { forceAutoPreamp: true });
+      const forced = await write(slide(".field.gain", "4.5"));
+      expect(forced.software).toBe(-3);
+      expect(forced.totalPreamp).toBe(-6);
+    });
+
+    // The device needs 10 dB of headroom that the preset's 0 dB doesn't give.
+    // Bugs caught: 0, False positives: 0
+    it("never rises above the two sliders when the Device one is turned up", async () => {
+      const { slide } = await offloading(cfg(0, [[1000, 10, 1]]));
+      const louder = await write(slide(".preamp.device", "-2"));
+      expect(louder).toEqual({ software: 0, pregain: -2, totalPreamp: -2 });
+    });
+
+    // Comparing matches the loudness of both sides, on a preamp of its own.
+    // Bugs caught: 0, False positives: 0
+    it.each([
+      ["Esc", () => fireEvent.keyDown(window, { key: "Escape" })],
+      ["Save", null],
+    ])("is the preset's own again once %s ends a compare", async (_, esc) => {
+      const { container, slide } = await offloading(cfg(0, [[1000, 2, 1]]));
+      await write(slide(".field.gain", "6"));
+      const compare = () => fireEvent.click(container.querySelector(".compare-btn")!);
+      await write(compare);
+      if (!esc) {
+        await write(compare); // back on the edit, still matched
+        expect(lastWrite().totalPreamp).toBeLessThan(0);
+      }
+      await new Promise((r) => setTimeout(r, 80)); // past the live-write throttle
+      await write(esc ?? (() => fireEvent.click(container.querySelector(".primary")!)));
+      await waitFor(() => expect(lastWrite().totalPreamp).toBe(0));
+    });
+
+    // Otherwise the backend would have to add one, ahead of the device line.
+    // Bugs caught: 0, False positives: 0
+    it("has a line to go to, even when software's share is none", async () => {
+      const preset = cfg(0, [[1000, 6, 1]]);
+      preset.lines = preset.lines.filter((l) => l.kind !== "Preamp");
+      preset.lines.unshift({ kind: "Raw", value: "Device: Headphones" });
+      const { slide } = await offloading(preset);
+      await write(slide(".field.gain", "5"));
+      expect(lastArgs().config.lines.slice(0, 2)).toEqual([
+        { kind: "Raw", value: "Device: Headphones" },
+        { kind: "Preamp", value: { gain: 0, channel: { kind: "both" } } },
+      ]);
+    });
+  });
+
   // Bugs caught: 0, False positives: 0
   it("marks its own re-applies, so that they never end a bypass like an edit does", async () => {
     setAutoPreamp(true);
