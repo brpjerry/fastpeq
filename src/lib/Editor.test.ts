@@ -450,7 +450,11 @@ describe("Editor", () => {
         expect(api.applyLive).not.toHaveBeenCalled();
         expect(container.querySelector(".panel .err")).toBeTruthy();
 
+        let read = (_: Config) => {};
+        vi.mocked(api.getPreset).mockReturnValueOnce(new Promise((done) => (read = done)));
         await fireEvent.click(getByText("Try again"));
+        expect(add(container).disabled).toBe(true); // it takes a moment
+        read(cfg(0, [[100, 3, 1]]));
         await waitFor(() => expect(bandCount(container)).toBe(1));
         expect(container.querySelector(".panel .err")).toBeNull();
         expect(add(container).disabled).toBe(false);

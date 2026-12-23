@@ -14,7 +14,7 @@
 //! `<preset store>/.history/.deleted/<name>/`; that archive is ignored by the
 //! application's history list and version count. A preset file that can't be
 //! read as text has no normal form, so a write that replaces it first leaves an
-//! exact copy there ([`PresetHistory::archive_copy`]).
+//! exact copy there (`PresetHistory::archive_copy`).
 //!
 //! Two invariants keep the history free of duplicates, both enforced at record
 //! time on the normalized form:

@@ -128,7 +128,7 @@ All in `Manager` (crates/fastpeq-core), the same layer that keeps
 | --- | --- |
 | `save_preset` over an existing file | Record the prior content (normalized) as `save` — **skipped when its normalized form matches the new content** (no snapshot spam from re-saves), and any older revision it duplicates is removed (uniqueness invariant above). |
 | `save_preset`, file absent | Nothing (imports and new presets have no prior state). |
-| `save_preset` or `restore_revision` over a file that can't be read as text (another encoding, locked) | It has no normal form to record, so its exact bytes are copied to `.history/.deleted/<name>/` before the write — the selected sub-preset's file, which is written along, likewise. If a copy can't be made, the operation fails and changes nothing. A sub-preset's file that is still readable is recorded in the preset's place. |
+| `save_preset` or `restore_revision` over a file that can't be read as text (another encoding, locked) | It has no normal form to record, so its exact bytes are copied to `.history/.deleted/<name>/` before the write — the selected sub-preset's file, which is written along, likewise. If a copy can't be made, the operation fails and both files stay as they are (a copy already made of the other one stays in the archive). A sub-preset's file that is still readable is recorded in the preset's place. |
 | `delete_preset` | Record the prior content (normalized) as `delete` for Undo, then move the exact preset file into `.history/.deleted/<name>/` (collision-safe, so repeated deletions retain every source file). |
 | `rename_preset` | Rename `.history/<from>/` → `.history/<to>/` (merge file-by-file if the target dir exists — e.g. renaming onto a previously-deleted name). No snapshot; content didn't change. |
 | `restore_revision` (new) | Record the *current* content (if any) as `restore`, then write the revision back to `<name>.txt` with the master preamp recomputed (anti-clip over the restored bands). The restored revision file itself is removed once it matches the live preset (invariant 2). |
@@ -273,8 +273,9 @@ and everything built on it (the history preview in Phase 4):
   remains for the saved-version A/B compare.
 - **Restore** loads the revision into the editor as an *unsaved* edit — it
   plays live and lights Save, but nothing reaches the preset file until Save
-  is clicked (and Ctrl+Z can take it back). The master preamp is recomputed,
-  not replayed. Undo-delete is the exception: there is no editor state to
+  is clicked (and Ctrl+Z can take it back, unless the preset's own file could
+  not be read: there is nothing to go back to then). The master preamp is
+  recomputed, not replayed. Undo-delete is the exception: there is no editor state to
   load into, so it uses the backend `restore_revision`, which writes the file
   (snapshotting the displaced content first). While previewing, editing is
   locked — same `comparing`-style lock the editor already has.

@@ -1442,6 +1442,33 @@ fn parent_rename_onto_a_deleted_name_carries_parked_variants_along() {
     );
 }
 
+/// Another program has the sub-preset's file open without sharing: neither it nor
+/// the preset file may be written, or the two would no longer match.
+// Bugs caught: 0, False positives: 0
+#[cfg(windows)]
+#[test]
+fn a_save_changes_nothing_while_the_variant_file_is_locked() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_apo, presets, manager) = history_manager("var-save-locked");
+    let stock = band(1000.0, 3.0);
+    manager.save_preset("HD600", &stock).unwrap();
+    manager.create_variant("HD600", "Dekoni").unwrap();
+
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(presets.path().join(".variants/HD600/Dekoni.txt"))
+        .unwrap();
+    assert!(manager.save_preset("HD600", &band(2000.0, 5.0)).is_err());
+    drop(lock);
+
+    assert_eq!(manager.load_preset("HD600").unwrap(), stock);
+    assert_eq!(
+        manager.store().load_variant("HD600", "Dekoni").unwrap(),
+        stock
+    );
+}
+
 /// A delete that fails part-way must leave the preset whole, not stripped of
 /// its variants: they are parked first and come back when the preset file
 /// itself cannot be archived. (A file open without sharing blocks the move —

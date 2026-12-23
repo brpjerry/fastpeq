@@ -130,7 +130,7 @@ impl Manager {
     /// archive. An error means they couldn't: don't write then, or they are gone.
     fn keep_displaced(&self, name: &str, incoming: &Config, op: RevisionOp) -> io::Result<()> {
         let path = self.store.path_for(name)?;
-        if !path.exists() {
+        if !path.try_exists()? {
             return Ok(());
         }
         let mut files = vec![path];

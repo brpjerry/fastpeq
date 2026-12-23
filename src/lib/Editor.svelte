@@ -469,7 +469,6 @@
   async function load(presetName: string) {
     applyThrottle.cancel(); // an edit of the outgoing preset must not land on this one
     err = "";
-    loadError = "";
     loading = true;
     dirty = false;
     readOnly = false;
@@ -482,6 +481,7 @@
     hadPreamp = false;
     try {
       const cfg = await api.getPreset(presetName);
+      loadError = ""; // only now: trying again must not unlock an empty editor
       readOnly = isSectioned(cfg);
       const parsed = parseConfigEq(cfg); // shared with the A/B-compare ghost
       totalPreamp = parsed.preamp; // the preset's master preamp is the total (req 2)
@@ -1384,7 +1384,8 @@
           class="hist-restore"
           onclick={() => restoreRevision(rev)}
           disabled={busy || histBusy}
-          title="Load this version into the editor — nothing is written until you click Save (Ctrl+Z takes it back)"
+          title={"Load this version into the editor — nothing is written until you click Save" +
+            (loadError ? "" : " (Ctrl+Z takes it back)")}
         >
           Restore
         </button>
