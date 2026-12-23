@@ -221,6 +221,7 @@
     categories = cats;
     versions = vers;
     variants = vars;
+    const bypassEnded = isBypassed && !byp;
     active = act;
     isBypassed = byp;
     tone = tn;
@@ -230,6 +231,9 @@
     // Default the editor to the active preset when nothing is selected
     // (e.g. on startup), so it opens in the right panel automatically.
     if (!selected && active) selected = active;
+    // The EQ is back as it was before the bypass; its Auto Preamp may not be.
+    // Not when the editor shows another preset than the one that plays again.
+    if (bypassEnded && active && active === selected) editor?.reassertLive();
   }
 
   async function refresh() {
@@ -285,12 +289,18 @@
     }
   }
 
+  /** Load a preset into the live config, which also ends a bypass. */
+  async function applyPreset(name: string) {
+    await api.applyPreset(name);
+    isBypassed = false;
+  }
+
   // Clicking a preset loads it from its saved file into the live config AND the
   // editor — so re-clicking the one you've been editing reverts unsaved live
   // changes, and clicking another switches the live sound to it.
   const open = (name: string) =>
     guard(async () => {
-      await api.applyPreset(name);
+      await applyPreset(name);
       active = name;
       selected = name;
       editorReloadToken++; // force the editor to reload even if already selected
@@ -394,9 +404,10 @@
       await api.toggleBypass();
       await reload();
       if (wasBypassed) {
+        // The editor isn't reloaded: it still shows what was restored, unsaved
+        // edits included.
         if (active) {
           selected = active;
-          editorReloadToken++;
           flash(`Restored “${active}”`);
         } else {
           flash("Un-bypassed");
@@ -484,7 +495,7 @@
       if (vs) variants = { ...variants, [name]: { ...vs, selected: variant } };
       selected = name;
       editorReloadToken++;
-      await api.applyPreset(name);
+      await applyPreset(name);
       active = name;
       await tick();
       scrollCurrentIntoView();
@@ -519,7 +530,7 @@
       await reload(); // the variant list shows it whatever the apply below does
       selected = parent;
       editorReloadToken++;
-      await api.applyPreset(parent);
+      await applyPreset(parent);
       active = parent;
       flash(`Created “${labelFor(parent, name)}” for “${parent}”`);
     });
@@ -537,7 +548,7 @@
       let applyError: string | null = null;
       if (wasSelected && active === name) {
         try {
-          await api.applyPreset(name);
+          await applyPreset(name);
         } catch (e) {
           applyError = String(e);
         }
@@ -564,7 +575,7 @@
       if (reselect) await api.selectVariant(name, variant);
       await reload();
       if (reselect && selected === name) editorReloadToken++;
-      if (reselect && active === name) await api.applyPreset(name);
+      if (reselect && active === name) await applyPreset(name);
       flash(`Restored “${labelFor(name, variant)}”`);
     });
 
@@ -618,7 +629,7 @@
         return;
       }
       await api.savePreset(name, starterConfig(bandCount));
-      await api.applyPreset(name);
+      await applyPreset(name);
       await reload();
       active = name;
       selected = name;
@@ -845,6 +856,7 @@
         apoOutput={status?.output_name ?? null}
         {forceAutoPreamp}
         offloadActive={!!offload?.active}
+        offloadDevice={offload?.device?.id}
         {hardwareOnly}
         hwUserPregain={offload?.device?.user_pregain ?? true}
         hwCommitToApply={offload?.device?.commit_to_apply ?? false}

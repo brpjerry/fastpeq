@@ -162,15 +162,30 @@ pub fn save_preset(
 
 /// Live preview. `pregain` (dB, `≤ 0`), when present, is the hardware device's
 /// pregain set by the editor's hardware preamp slider; `null` keeps the automatic
-/// pregain (and lets Min. APO preamp mode recompute the APO preamp).
+/// pregain (and lets Min. APO preamp mode recompute the APO preamp). `reassert`
+/// marks a write that is no user edit, which leaves a bypass alone.
 #[tauri::command]
 pub fn apply_live(
+    app: AppHandle,
     state: State<'_, AppState>,
     config: Config,
     pregain: Option<f64>,
     commit: Option<bool>,
+    reassert: Option<bool>,
 ) -> Result<(), String> {
-    state.apply_config(&config, pregain, commit.unwrap_or(false))
+    let was_bypassed = state.is_bypassed();
+    state.apply_config(
+        &config,
+        pregain,
+        commit.unwrap_or(false),
+        reassert.unwrap_or(false),
+    )?;
+    // The edit ended the bypass: the tray and the window must stop saying so.
+    if was_bypassed && !state.is_bypassed() {
+        let _ = tray::refresh(&app);
+        tray::notify_changed(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command]

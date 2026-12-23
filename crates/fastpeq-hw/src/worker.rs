@@ -79,6 +79,16 @@ pub struct HardwareSession {
 impl HardwareSession {
     /// Open `descriptor` on a new worker thread and start listening for pushes.
     pub fn start(descriptor: DetectedDevice, profile: HardwareProfile) -> Self {
+        Self::start_with(descriptor, profile, open)
+    }
+
+    /// [`start`](Self::start) with the device opened by `open`, so tests can run
+    /// a session on a fake one.
+    pub fn start_with(
+        descriptor: DetectedDevice,
+        profile: HardwareProfile,
+        open: impl FnOnce(&str) -> Result<Box<dyn HardwareEq>, String> + Send + 'static,
+    ) -> Self {
         let (tx, rx) = channel();
         let status = Arc::new(Mutex::new(RuntimeStatus::default()));
         let id = descriptor.id.clone();
@@ -90,7 +100,7 @@ impl HardwareSession {
         };
         let join = match std::thread::Builder::new()
             .name("fastpeq-hw".into())
-            .spawn(move || run(id, rx, st, policy))
+            .spawn(move || run(open(&id), rx, st, policy))
         {
             Ok(join) => Some(join),
             // Without this, a failed spawn left the default status (not
@@ -189,8 +199,13 @@ impl Drop for DisconnectOnExit<'_> {
     }
 }
 
-fn run(id: String, rx: Receiver<Command>, status: Arc<Mutex<RuntimeStatus>>, policy: CommitPolicy) {
-    let mut dev = match open(&id) {
+fn run(
+    dev: Result<Box<dyn HardwareEq>, String>,
+    rx: Receiver<Command>,
+    status: Arc<Mutex<RuntimeStatus>>,
+    policy: CommitPolicy,
+) {
+    let mut dev = match dev {
         Ok(d) => d,
         Err(e) => {
             set_status(&status, |s| {

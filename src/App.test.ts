@@ -14,6 +14,7 @@ import {
   setFilterShapes,
   getToneStep,
   setToneStep,
+  setAutoPreamp,
   setSubPresets,
 } from "./lib/prefs.svelte";
 import {
@@ -733,6 +734,135 @@ describe("App global hotkeys", () => {
     await waitFor(() => expect(api.setTone).toHaveBeenCalled()); // the action still ran
     expect(emit).not.toHaveBeenCalledWith("osd:show", expect.anything());
     removeHotkey(id);
+  });
+});
+
+describe("App bypass", () => {
+  const bypassBtn = (root: ParentNode) =>
+    [...root.querySelectorAll("button")].find((b) => b.textContent!.trim().startsWith("Bypass"))!;
+
+  // Bugs caught: 0, False positives: 0
+  it("stops saying Bypassed once a preset is applied", async () => {
+    withLibrary();
+    vi.mocked(api.bypassed).mockResolvedValue(true);
+    const { container } = render(App);
+    await waitFor(() => expect(rows(container).length).toBe(2));
+    await waitFor(() => expect(bypassBtn(container).textContent).toContain("Bypassed"));
+
+    await fireEvent.click(rowFor(container, "Sennheiser HD600").querySelector(".name")!);
+    await waitFor(() => expect(bypassBtn(container).textContent).not.toContain("Bypassed"));
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("brings Auto Preamp up to date when bypass ends, but only for the preset it plays", async () => {
+    withLibrary();
+    setAutoPreamp(true);
+    vi.mocked(api.activePreset).mockResolvedValue("Sennheiser HD600");
+    try {
+      const { container } = render(App);
+      await waitFor(() => expect(api.applyLive).toHaveBeenCalled()); // the editor has loaded
+      const changed = async (bypassed: boolean, active: string | null) => {
+        vi.mocked(api.bypassed).mockResolvedValue(bypassed);
+        vi.mocked(api.activePreset).mockResolvedValue(active);
+        listeners["fastpeq:changed"]({ payload: undefined });
+        await waitFor(() =>
+          expect(bypassBtn(container).textContent!.includes("Bypassed")).toBe(bypassed),
+        );
+      };
+
+      await changed(true, null);
+      vi.mocked(api.applyLive).mockClear();
+      await changed(false, "Sennheiser HD600");
+      expect(api.applyLive).toHaveBeenCalledTimes(1);
+
+      // The editor shows another preset than the one that plays: hands off.
+      await changed(true, null);
+      vi.mocked(api.applyLive).mockClear();
+      await changed(false, "64 Audio U12t");
+      expect(api.applyLive).not.toHaveBeenCalled();
+    } finally {
+      setAutoPreamp(false);
+    }
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("asks again which bands are offloaded when the output moves to another device", async () => {
+    withLibrary();
+    vi.mocked(api.activePreset).mockResolvedValue("Sennheiser HD600");
+    const device = (id: string) => ({
+      enabled: true,
+      active: true,
+      reconciled: true,
+      device: {
+        id,
+        name: id,
+        manufacturer: "",
+        model: id,
+        max_filters: 8,
+        user_pregain: true,
+        commit_to_apply: false,
+        commit_delay_ms: 0,
+      },
+      version: null,
+      error: null,
+      max_filters: 8,
+      mode: "first-x" as const,
+    });
+    vi.mocked(api.hardwareStatus).mockResolvedValue(device("one"));
+    render(App);
+    await waitFor(() => expect(api.offloadSelection).toHaveBeenCalled());
+
+    // Another device picks other bands from the same EQ.
+    vi.mocked(api.offloadSelection).mockClear();
+    vi.mocked(api.hardwareStatus).mockResolvedValue(device("two"));
+    listeners["fastpeq:changed"]({ payload: undefined });
+    await waitFor(() => expect(api.offloadSelection).toHaveBeenCalled());
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("keeps the editor's unsaved edits when bypass ends", async () => {
+    withLibrary();
+    vi.mocked(api.activePreset).mockResolvedValue("Sennheiser HD600");
+    vi.mocked(api.getPreset).mockResolvedValue({
+      lines: [
+        {
+          kind: "Filter",
+          value: {
+            enabled: true,
+            kind: "Peak",
+            freq: 120,
+            gain: 2,
+            q: 1.2,
+            index: 1,
+            channel: { kind: "both" },
+          },
+        },
+      ],
+    });
+    try {
+      const { container } = render(App);
+      const gain = () =>
+        container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
+      await waitFor(() => expect(gain()).toBeTruthy());
+      await fireEvent.input(gain(), { target: { value: "5" } });
+
+      vi.mocked(api.bypassed).mockResolvedValue(true);
+      vi.mocked(api.activePreset).mockResolvedValue(null);
+      await fireEvent.click(bypassBtn(container));
+      await waitFor(() => expect(bypassBtn(container).textContent).toContain("Bypassed"));
+
+      // The backend brings back what was live, edits included.
+      vi.mocked(api.bypassed).mockResolvedValue(false);
+      vi.mocked(api.activePreset).mockResolvedValue("Sennheiser HD600");
+      await fireEvent.click(bypassBtn(container));
+      await waitFor(() =>
+        expect(container.querySelector(".toast")!.textContent).toContain("Restored"),
+      );
+      expect(gain().value).toBe("5");
+      expect(container.querySelector<HTMLButtonElement>(".actions .primary")!.disabled).toBe(false);
+    } finally {
+      vi.mocked(api.getPreset).mockResolvedValue({ lines: [] });
+    }
   });
 });
 

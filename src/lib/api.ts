@@ -93,9 +93,14 @@ export const savePreset = (name: string, config: Config) =>
 /** Live preview. `pregain` (dB, ≤ 0) sets the hardware device's pregain when
  *  offload is active; `null` keeps the automatic pregain. `commit` flashes the
  *  device (persist) — the editor uses it, debounced, to latch a live edit on a
- *  commit-to-apply device; ordinary live writes leave it false. */
-export const applyLive = (config: Config, pregain: number | null = null, commit = false) =>
-  invoke<void>("apply_live", { config, pregain, commit });
+ *  commit-to-apply device; ordinary live writes leave it false. A user edit ends
+ *  a bypass; `reassert` marks a write that isn't one, which bypass ignores. */
+export const applyLive = (
+  config: Config,
+  pregain: number | null = null,
+  commit = false,
+  reassert = false,
+) => invoke<void>("apply_live", { config, pregain, commit, reassert });
 
 export const getTone = () => invoke<Tone>("get_tone");
 export const setTone = (tone: Tone) => invoke<void>("set_tone", { tone });

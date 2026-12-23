@@ -676,12 +676,18 @@ impl Manager {
     /// preamp means an A/B against the active preset isn't skewed by a level
     /// difference.
     pub fn bypass(&self) -> io::Result<()> {
+        self.bypass_config(&self.current_config()?)
+    }
+
+    /// Write `config` to the live `config.txt` the way [`bypass`](Self::bypass)
+    /// leaves it: for an EQ that takes over the software side while bypassed.
+    pub fn bypass_config(&self, config: &Config) -> io::Result<()> {
         // Strip the tone overlay (sentinels and all) and the provenance stamp
         // before dropping filters: a bypassed config has neither the preset's EQ,
         // the tone controls, nor an active preset.
-        let current = provenance::strip(&tone::strip(&self.current_config()?));
+        let config = provenance::strip(&tone::strip(config));
         let config = Config {
-            lines: current
+            lines: config
                 .lines
                 .into_iter()
                 .filter(|l| !matches!(l, Line::Filter(_)))

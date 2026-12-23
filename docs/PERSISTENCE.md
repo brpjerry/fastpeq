@@ -148,7 +148,10 @@ Copy: L=R R=L                  ← polarity/swap routing, when enabled
   the file holds only the software remainder; in **Hardware Only** it holds no
   EQ at all (stamp + non-EQ raw lines only — APO is a pass-through, and the
   tone overlay is withheld too).
-- Bypass keeps the preamp but drops filters, tone, and the stamp.
+- Bypass keeps the preamp but drops filters, tone, and the stamp. It lasts until
+  it is toggled off, a preset is applied, or a band is edited. A tone, output,
+  offload mode or preset folder change in between is saved as usual and takes
+  effect when bypass ends.
 
 ## WebView localStorage (backup / migration only)
 

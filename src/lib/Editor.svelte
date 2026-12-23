@@ -44,6 +44,7 @@
     apoOutput = null,
     forceAutoPreamp = false,
     offloadActive = false,
+    offloadDevice,
     hardwareOnly = false,
     hwUserPregain = true,
     hwCommitToApply = false,
@@ -73,6 +74,8 @@
     /** Whether EQ offload to a hardware device is currently on (drives the per-band
      * "→ hardware" indicator). */
     offloadActive?: boolean;
+    /** Which device that is: each has room for different bands. */
+    offloadDevice?: string;
     /** Hardware Only offload is engaged (implies `offloadActive`): APO is flat, so
      * bands that don't fit on the device are muted — the curve, the clip check,
      * and the APO preamp all exclude them (and the inert tone overlay). */
@@ -91,7 +94,7 @@
 
   // Which band indices are currently sent to the hardware device. Queried from the
   // backend (the source of truth across all selection modes) and refreshed,
-  // debounced, whenever the bands change while offload is on.
+  // debounced, whenever the bands or the device change while offload is on.
   let hwBandIdx = $state<Set<number>>(new Set());
   $effect(() => {
     // Track the band shape so a freq/gain/Q/type/enable change re-queries.
@@ -99,6 +102,7 @@
       bands.map((b) => [b.enabled, b.kind, b.freq, b.gain, b.q, b.slope, b.channel.kind]),
     );
     void sig;
+    void offloadDevice;
     if (!offloadActive) {
       hwBandIdx = new Set();
       return;
@@ -432,7 +436,8 @@
   function flashDevice() {
     if (!hwCommitToApply || !offloadActive || loading || comparing || readOnly) return;
     committing = true;
-    api.applyLive(buildConfig(false), livePregain, true).catch((e) => (err = String(e)));
+    // The edit itself already went live, so this has nothing to end a bypass for.
+    api.applyLive(buildConfig(false), livePregain, true, true).catch((e) => (err = String(e)));
     if (commitLock) clearTimeout(commitLock);
     commitLock = setTimeout(() => (committing = false), hwCommitDelay);
   }
@@ -873,12 +878,12 @@
   // dirties the preset), and only when a derived stage owns part of the output
   // — Auto Preamp or an offload split — so config.txt tracks a recomputed
   // preamp/pregain the user didn't edit. Shared by the on-load apply, the
-  // offload-selection refresh, and the tone-change re-apply, so their guards
-  // can't drift apart.
-  function reassertLive() {
+  // offload-selection refresh, the tone-change re-apply, and App (when a bypass
+  // ends, which held all of these back), so their guards can't drift apart.
+  export function reassertLive() {
     if (loading || comparing || readOnly) return;
     if (!effectiveAuto && !offloadActive) return;
-    api.applyLive(buildConfig(false), livePregain).catch((e) => (err = String(e)));
+    api.applyLive(buildConfig(false), livePregain, false, true).catch((e) => (err = String(e)));
   }
 
   // Auto Preamp's master gain has to account for the global tone overlay, but the
@@ -992,7 +997,7 @@
         // config.txt too, so the new content doesn't wear an old name.
         restoredTag = "";
         tagBaseKey = "";
-        api.applyLive(buildConfig(false), livePregain).catch((e) => (err = String(e)));
+        api.applyLive(buildConfig(false), livePregain, false, true).catch((e) => (err = String(e)));
       }
     } catch (e) {
       err = String(e);
