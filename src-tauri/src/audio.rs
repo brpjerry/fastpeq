@@ -370,7 +370,35 @@ mod imp {
 
     #[cfg(test)]
     mod tests {
-        use super::{default_output, list_devices, set_default, watch_default_output};
+        use super::{
+            IUnknown, S_OK, default_output, list_devices, out_interface, out_value, set_default,
+            watch_default_output,
+        };
+        use windows_core::HRESULT;
+
+        const E_FAIL: HRESULT = HRESULT(0x8000_4005_u32 as i32);
+
+        // Bugs caught: 0, False positives: 0
+        #[test]
+        fn a_com_result_is_the_written_value_or_the_calls_error() {
+            let write = |p: *mut u32, hr| {
+                // SAFETY: `out_value` passes a pointer to a live value.
+                unsafe { p.write(7) };
+                hr
+            };
+            assert_eq!(out_value(|p| write(p, S_OK)).unwrap(), 7);
+            assert_eq!(out_value(|p| write(p, E_FAIL)).unwrap_err().code(), E_FAIL);
+        }
+
+        // Bugs caught: 0, False positives: 0
+        #[test]
+        fn a_missing_com_interface_is_an_error_even_when_the_call_succeeds() {
+            assert!(out_interface::<IUnknown>(|_| S_OK).is_err());
+            assert_eq!(
+                out_interface::<IUnknown>(|_| E_FAIL).unwrap_err().code(),
+                E_FAIL
+            );
+        }
 
         /// Live cross-check of the APO endpoint probe: prints whether Equalizer
         /// APO is hooked into each real output. The one test that proves the id
