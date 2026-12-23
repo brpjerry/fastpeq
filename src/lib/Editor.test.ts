@@ -1018,6 +1018,48 @@ describe("Editor", () => {
     expect((preamp!.value as { gain: number }).gain).toBeLessThan(0);
   });
 
+  // The backend falls back to this preamp when the device goes away.
+  // Bugs caught: 0, False positives: 0
+  it("sends the preamp the EQ needs without the device along with a split edit", async () => {
+    setAutoPreamp(false); // the persisted switch can leak between tests
+    vi.mocked(api.offloadSelection).mockResolvedValue([0]);
+    const preset = cfg(-6, [
+      [100, 4, 1],
+      [8000, 3, 1],
+    ]);
+    const { container } = renderEditor(preset, { offloadActive: true });
+    await waitFor(() => expect(container.querySelector(".status.hw")).toBeTruthy());
+    const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
+    const masterOf = (config: Config) =>
+      config.lines.find((l) => l.kind === "Preamp" && l.value.channel.kind === "both")?.value as
+        | { gain: number }
+        | undefined;
+    /** An edit's two shares of the preamp, and the one for software alone. */
+    async function edit(value: string) {
+      vi.mocked(api.applyLive).mockClear();
+      await fireEvent.input(gain, { target: { value } });
+      await waitFor(() => expect(api.applyLive).toHaveBeenCalled());
+      const [config, device] = vi.mocked(api.applyLive).mock.calls.at(-1)!;
+      return { software: masterOf(config)?.gain ?? 0, ...device! };
+    }
+
+    const manual = await edit("4.5");
+    expect(manual.pregain).toBeLessThan(0);
+    expect(manual.software).toBeGreaterThan(-6);
+    expect(manual.totalPreamp).toBe(-6);
+
+    // Auto Preamp gives each stage its own headroom, and software alone the
+    // headroom for all bands, whatever the preset's preamp says.
+    setAutoPreamp(true);
+    try {
+      const auto = await edit("5");
+      expect(auto.software).toBe(-3); // the 8 kHz band is all it runs
+      expect(auto.totalPreamp).toBe(-5);
+    } finally {
+      setAutoPreamp(false);
+    }
+  });
+
   // Bugs caught: 0, False positives: 0
   it("marks its own re-applies, so that they never end a bypass like an edit does", async () => {
     setAutoPreamp(true);
