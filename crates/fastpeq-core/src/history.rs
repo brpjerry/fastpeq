@@ -12,7 +12,9 @@
 //! Versions deleted from the visible history and whole preset files deleted
 //! from the library are moved, not removed, into
 //! `<preset store>/.history/.deleted/<name>/`; that archive is ignored by the
-//! application's history list and version count.
+//! application's history list and version count. A preset file that can't be
+//! read as text has no normal form, so a write that replaces it first leaves an
+//! exact copy there (`PresetHistory::archive_copy`).
 //!
 //! Two invariants keep the history free of duplicates, both enforced at record
 //! time on the normalized form:
@@ -354,6 +356,16 @@ impl PresetHistory {
             .file_name()
             .and_then(|s| s.to_str())
             .map(str::to_string))
+    }
+
+    /// Copy a preset (or variant) file into the archive byte for byte, before a
+    /// write replaces it: for one that can't be read as text, which
+    /// [`record`](Self::record) needs. The source stays where it is.
+    pub(crate) fn archive_copy(&self, name: &str, source: &Path) -> io::Result<()> {
+        let bytes = fs::read(source)?;
+        let archive = self.archive_dir(name)?;
+        fs::create_dir_all(&archive)?;
+        writer::write_bytes_atomic(&unique_archive_path(&archive, source), &bytes)
     }
 
     /// Move an archived file back to `target` — the undo of
