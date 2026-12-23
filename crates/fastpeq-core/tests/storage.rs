@@ -1279,6 +1279,25 @@ fn undoing_a_delete_brings_back_the_exact_file_of_a_preset_with_variants() {
     );
 }
 
+/// The files are back then, and only the mark for the selected variant is not.
+// Bugs caught: 0, False positives: 0
+#[test]
+fn undoing_a_delete_succeeds_when_the_selection_cannot_be_written() {
+    let (_apo, presets, manager) = history_manager("undo-no-selection");
+    let eq = band(1000.0, 3.0);
+    manager.save_preset("HD600", &eq).unwrap();
+    manager.create_variant("HD600", "Dekoni").unwrap();
+    let receipt = manager.delete_preset("HD600").unwrap();
+    let sidecar = presets.path().join(".variants.json");
+    let _ = fs::remove_file(&sidecar);
+    fs::create_dir(&sidecar).unwrap(); // nothing can be written there
+
+    manager.restore_preset("HD600", &receipt).unwrap();
+
+    assert_eq!(manager.load_preset("HD600").unwrap(), eq);
+    assert_eq!(manager.store().load_variant("HD600", "Dekoni").unwrap(), eq);
+}
+
 // Bugs caught: 0, False positives: 0
 #[test]
 fn undoing_a_delete_falls_back_to_the_history_when_the_file_is_gone() {

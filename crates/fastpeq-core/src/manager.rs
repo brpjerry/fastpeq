@@ -282,8 +282,9 @@ impl Manager {
         };
         match (moved, &receipt.revision) {
             (Ok(()), _) => {
+                // Everything is back by now, so losing the mark is no failure.
                 if let Some(variant) = selected {
-                    self.set_selected(name, Some(variant))?;
+                    let _ = self.set_selected(name, Some(variant));
                 }
             }
             (Err(e), Some(revision)) if e.kind() == io::ErrorKind::NotFound => {

@@ -94,7 +94,8 @@ general mechanism.
 - **`op` records what displaced the content:**
   - `save` — overwritten by a Save (or by "Save current" capture over an
     existing name).
-  - `delete` — the preset was deleted; this snapshot *is* the undo-delete.
+  - `delete` — the preset or one of its variants was deleted. Undo brings back
+    the exact file, and for a preset falls back to this snapshot if that is gone.
   - `restore` — overwritten by restoring an older revision (so a restore is
     itself undoable).
 - **Writes are atomic** via the existing temp-file + rename writer.
@@ -229,9 +230,8 @@ Replaces the "confirm delete" idea entirely:
    **Deleted "name" — Undo** for ~8 s (the current `flash()` becomes an
    action-capable toast: message + optional button + configurable timeout —
    one small component, reused later for other undoable actions).
-3. Undo → `restore_preset(name, receipt)`, re-`setCategory`, re-set the view
-   entry (new `restorePresetView(name, entry)` beside the existing
-   rename/clear helpers), `reload()`.
+3. Undo → `restore_preset(name, receipt)`, re-`setCategory`, `reload()`. The view
+   entry is still there: taking the action skips its cleanup.
 
 ### Phase 3 — loudness-matched compare · effort M
 
