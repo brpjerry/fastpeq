@@ -89,17 +89,26 @@ export const renameVariant = (name: string, from: string, to: string) =>
 export const getPreset = (name: string) => invoke<Config>("get_preset", { name });
 export const savePreset = (name: string, config: Config) =>
   invoke<void>("save_preset", { name, config });
-/** Live preview. `pregain` (dB, ≤ 0) sets the hardware device's pregain when
- *  offload is active; `null` keeps the automatic pregain. `commit` flashes the
+/** The hardware device's part in a live preview. */
+export interface DeviceStage {
+  /** The device's pregain (dB, ≤ 0). */
+  pregain: number;
+  /** The preamp the EQ needs once software runs all of it. The config sent along
+   *  has only the share left to software; the backend falls back to this one when
+   *  the device goes away. */
+  totalPreamp: number;
+}
+/** Live preview. `device` is the hardware device's part when offload is active;
+ *  `null` keeps the automatic pregain. `commit` flashes the
  *  device (persist) — the editor uses it, debounced, to latch a live edit on a
  *  commit-to-apply device; ordinary live writes leave it false. A user edit ends
  *  a bypass; `reassert` marks a write that isn't one, which bypass ignores. */
 export const applyLive = (
   config: Config,
-  pregain: number | null = null,
+  device: DeviceStage | null = null,
   commit = false,
   reassert = false,
-) => invoke<void>("apply_live", { config, pregain, commit, reassert });
+) => invoke<void>("apply_live", { config, device, commit, reassert });
 
 export const getTone = () => invoke<Tone>("get_tone");
 export const setTone = (tone: Tone) => invoke<void>("set_tone", { tone });

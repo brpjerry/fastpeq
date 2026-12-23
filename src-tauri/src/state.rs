@@ -170,6 +170,46 @@ fn update_settings(data_dir: &Path, change: impl FnOnce(&mut Settings)) -> Resul
     write_json(&path, &settings).map_err(|e| e.to_string())
 }
 
+/// The device's part in a live edit: the editor owns both preamp stages.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceStage {
+    /// The device's pregain (dB, `≤ 0`).
+    pub pregain: f64,
+    /// The preamp the EQ needs when software runs all of it. The edit itself has
+    /// only the share left to software.
+    pub total_preamp: f64,
+}
+
+/// A whole base EQ: every band, whichever side runs it.
+#[derive(Clone, Default, PartialEq, Debug)]
+struct FullEq {
+    config: Config,
+    /// The preamp for software alone, when `config` has only the share that is
+    /// left to software next to a device's pregain. `None`: `config` has it all.
+    total_preamp: Option<f64>,
+}
+
+impl From<Config> for FullEq {
+    fn from(config: Config) -> Self {
+        FullEq {
+            config,
+            total_preamp: None,
+        }
+    }
+}
+
+impl FullEq {
+    /// The EQ as software runs it with no device to take a part.
+    fn for_software(&self) -> Config {
+        let mut config = self.config.clone();
+        if let Some(preamp) = self.total_preamp {
+            offload::set_master_preamp(&mut config, preamp);
+        }
+        config
+    }
+}
+
 /// Cached active preset. `Unknown` forces a disk re-derive on the next read; the
 /// app sets it to `Known` whenever it applies or bypasses, so the common path
 /// (clicking a preset, refreshing the tray) skips the scan over every preset.
@@ -281,7 +321,7 @@ struct Inner {
     bypassed: bool,
     /// The base config that was live when bypass began, re-applied on un-bypass
     /// so the exact prior state returns (including unsaved edits).
-    restore: Option<Config>,
+    restore: Option<FullEq>,
     /// Cached global tone overlay, so live-drag writes don't re-read the sidecar.
     tone: Tone,
     /// Cached active preset (see [`Active`]).
@@ -290,7 +330,7 @@ struct Inner {
     /// applied. The live `config.txt` only holds the software remainder, so this is
     /// what bypass captures and un-bypass restores (across both stages). `None`
     /// when offload is off.
-    last_full: Option<Config>,
+    last_full: Option<FullEq>,
     /// Whether this run has written the live EQ. Until then `config.txt` may hold
     /// just the software remainder an earlier run left there.
     live_written: bool,
@@ -298,7 +338,7 @@ struct Inner {
 
 impl Inner {
     /// Note a write of the live EQ. `split` is all of it, when a device runs part.
-    fn wrote_live(&mut self, split: Option<Config>) {
+    fn wrote_live(&mut self, split: Option<FullEq>) {
         self.last_full = split;
         self.live_written = true;
     }
@@ -428,7 +468,7 @@ impl AppState {
         }
         if let Some(full) = self.full_eq()
             && self
-                .offload_apply(&full, None, false, None)
+                .offload_apply(&full.config, None, false, None)
                 .unwrap_or(false)
         {
             self.inner.lock().unwrap().wrote_live(Some(full));
@@ -449,9 +489,9 @@ impl AppState {
         };
         if bypassed {
             // Only its preamp: software takes over the headroom, not the filters.
-            let _ = restore.map(|full| manager.bypass_config(&full));
+            let _ = restore.map(|full| manager.bypass_config(&full.for_software()));
         } else if let Some(full) = last_full {
-            let _ = manager.apply_config(&full, &self.tone_cache());
+            let _ = manager.apply_config(&full.for_software(), &self.tone_cache());
         }
     }
 
@@ -490,7 +530,7 @@ impl AppState {
     /// The current full (un-split) EQ: the cached `last_full` while offloading,
     /// otherwise the live `config.txt`. One that this run hasn't written may be a
     /// remainder, so there the preset its stamp names comes first.
-    fn full_eq(&self) -> Option<Config> {
+    fn full_eq(&self) -> Option<FullEq> {
         let (manager, last_full, live_written) = {
             let inner = self.inner.lock().unwrap();
             (
@@ -506,9 +546,9 @@ impl AppState {
             && let Ok(Some(name)) = manager.active_preset()
             && let Ok(cfg) = manager.load_preset(&name)
         {
-            return Some(provenance::set(&cfg, &name));
+            return Some(provenance::set(&cfg, &name).into());
         }
-        manager.base_config().ok()
+        manager.base_config().ok().map(FullEq::from)
     }
 
     fn default_presets_dir(&self) -> PathBuf {
@@ -660,7 +700,7 @@ impl AppState {
         }
         let mut inner = self.inner.lock().unwrap();
         // Remember the stamped full base so a later bypass/un-bypass restores it.
-        inner.wrote_live(offloaded.then(|| provenance::set(&config, name)));
+        inner.wrote_live(offloaded.then(|| provenance::set(&config, name).into()));
         inner.bypassed = false;
         inner.restore = None;
         inner.active = Active::Known(Some(name.to_string()));
@@ -685,11 +725,11 @@ impl AppState {
             // Un-bypass: re-apply the exact base that was live before bypassing,
             // restoring both the software and (if offloaded) the hardware bands.
             let base = restore.unwrap_or_default();
-            let offloaded = self.offload_apply(&base, None, true, None)?;
+            let offloaded = self.offload_apply(&base.config, None, true, None)?;
             if !offloaded {
                 let tone = self.tone_cache();
                 manager
-                    .apply_config(&base, &tone)
+                    .apply_config(&base.for_software(), &tone)
                     .map_err(|e| e.to_string())?;
             }
             let mut inner = self.inner.lock().unwrap();
@@ -707,9 +747,12 @@ impl AppState {
             let full = match (last_full, provenance::name(&live)) {
                 // `live` is only the software remainder, but it has the stamp,
                 // which a live edit's full EQ lacks.
-                (Some(full), Some(name)) => provenance::set(&full, &name),
+                (Some(full), Some(name)) => FullEq {
+                    config: provenance::set(&full.config, &name),
+                    ..full
+                },
                 (Some(full), None) => full,
-                (None, _) => live,
+                (None, _) => live.into(),
             };
             self.clear_hardware_eq(true); // flatten the device's bands, if there is one
             manager.bypass().map_err(|e| e.to_string())?; // drop software filters
@@ -818,10 +861,14 @@ impl AppState {
     /// An edit ends a bypass. `reassert` marks a write that isn't one: the editor
     /// bringing the live config up to date with a derived value (Auto Preamp, the
     /// offload split). While bypassed there is nothing to bring up to date.
+    ///
+    /// `device` comes with an edit made for software and a device together. The
+    /// device may be gone by now, or go later: software then gets the EQ with its
+    /// whole preamp.
     pub fn apply_config(
         &self,
         config: &Config,
-        device_pregain: Option<f64>,
+        device: Option<DeviceStage>,
         commit: bool,
         reassert: bool,
     ) -> Result<(), String> {
@@ -831,22 +878,26 @@ impl AppState {
         // A live edit carries the active preset's stamp over from config.txt, but
         // bypass took it out of there.
         let restore = self.inner.lock().unwrap().restore.clone();
-        let config = &match restore.as_ref().and_then(provenance::name) {
-            Some(name) => provenance::set(config, &name),
-            None => config.clone(),
+        let full = FullEq {
+            config: match restore.and_then(|full| provenance::name(&full.config)) {
+                Some(name) => provenance::set(config, &name),
+                None => config.clone(),
+            },
+            total_preamp: device.map(|d| d.total_preamp),
         };
         // `commit` flashes the device (persist). Used by the editor to latch a live
         // edit on a commit-to-apply device (the DHA15), debounced so a drag isn't a
         // flash per frame; ordinary live writes pass `false`.
-        let offloaded = self.offload_apply(config, None, commit, device_pregain)?;
+        let offloaded =
+            self.offload_apply(&full.config, None, commit, device.map(|d| d.pregain))?;
         if !offloaded {
             let tone = self.tone_cache();
             self.manager()
-                .apply_config(config, &tone)
+                .apply_config(&full.for_software(), &tone)
                 .map_err(|e| e.to_string())?;
         }
         let mut inner = self.inner.lock().unwrap();
-        inner.wrote_live(offloaded.then(|| config.clone()));
+        inner.wrote_live(offloaded.then_some(full));
         inner.bypassed = false; // a live edit writes real filters
         inner.restore = None;
         inner.active = Active::Unknown; // unsaved edits may match no preset
@@ -926,9 +977,13 @@ impl AppState {
             let cached = self.inner.lock().unwrap().last_full.clone();
             let full = match cached {
                 Some(f) => f,
-                None => self.manager().base_config().map_err(|e| e.to_string())?,
+                None => self
+                    .manager()
+                    .base_config()
+                    .map_err(|e| e.to_string())?
+                    .into(),
             };
-            if self.offload_apply(&full, None, true, None)? {
+            if self.offload_apply(&full.config, None, true, None)? {
                 self.inner.lock().unwrap().wrote_live(Some(full));
             }
             self.invalidate_active();
@@ -1419,7 +1474,7 @@ mod tests {
         // Ending bypass splits the EQ over both, and remembers the whole of it.
         state.toggle_bypass().unwrap();
         assert_eq!(live_filters(&state), 1);
-        assert_eq!(state.full_eq(), Some(eq));
+        assert_eq!(state.full_eq(), Some(eq.into()));
 
         state.toggle_bypass().unwrap();
         assert_eq!(live_filters(&state), 0);
@@ -1517,6 +1572,63 @@ mod tests {
         assert_eq!(gains(device_bands(&state, &pushes)), [1.0]);
     }
 
+    /// `eq` as the editor sends it when a device carries 4.5 dB of its preamp.
+    fn split_edit(eq: &Config) -> (Config, Option<DeviceStage>) {
+        let mut software = eq.clone();
+        let total_preamp = eq.preamp().unwrap();
+        offload::set_master_preamp(&mut software, total_preamp + 4.5);
+        let device = DeviceStage {
+            pregain: -4.5,
+            total_preamp,
+        };
+        (software, Some(device))
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn leaving_a_device_gives_software_the_whole_preamp() {
+        for bypassed in [false, true] {
+            let dir = TempDir::new("whole-preamp");
+            let state = app(&dir, OffloadMode::FirstX);
+            state.engage_device(device().0);
+            let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
+            let (edit, stage) = split_edit(&eq);
+            state.apply_config(&edit, stage, false, false).unwrap();
+            let live = || state.manager().base_config().unwrap();
+            assert_eq!(live().preamp(), Some(-1.5));
+            // Nothing the device stays engaged through may lose track of the rest.
+            state.toggle_bypass().unwrap();
+            state.toggle_bypass().unwrap();
+            state.set_offload_mode(OffloadMode::LargestChange).unwrap();
+            state.engage_device(device().0);
+            assert_eq!(live().preamp(), Some(-1.5));
+
+            if bypassed {
+                state.toggle_bypass().unwrap();
+            }
+            *state.offload_mode.lock().unwrap() = OffloadMode::ApoOnly;
+            state.sync_offload();
+            if bypassed {
+                assert_eq!(live_filters(&state), 0);
+                assert_eq!(live().preamp(), eq.preamp());
+                state.toggle_bypass().unwrap();
+            }
+            assert_eq!(live(), eq);
+        }
+    }
+
+    /// The window learns a moment later than the backend that the device is gone.
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn an_edit_split_for_a_device_that_just_left_plays_whole_in_software() {
+        let dir = TempDir::new("late-split");
+        let state = app(&dir, OffloadMode::FirstX);
+        let eq = unsaved_eq(&[3.0, 4.0]);
+        let (edit, stage) = split_edit(&eq);
+        state.apply_config(&edit, stage, false, false).unwrap();
+        assert_eq!(state.manager().base_config().unwrap(), eq);
+    }
+
     // Bugs caught: 0, False positives: 0
     #[test]
     fn bypass_holds_through_an_offload_mode_change() {
@@ -1531,7 +1643,7 @@ mod tests {
         state.set_offload_mode(OffloadMode::MinimizePreamp).unwrap();
         assert!(state.is_bypassed());
         assert_eq!(live_filters(&state), 0);
-        assert_eq!(state.full_eq(), Some(eq));
+        assert_eq!(state.full_eq(), Some(eq.into()));
         assert_eq!(device_bands(&state, &pushes), Vec::new());
     }
 
@@ -1578,7 +1690,7 @@ mod tests {
 
         state.toggle_bypass().unwrap();
         assert!(!state.is_bypassed());
-        assert_eq!(state.full_eq(), Some(eq));
+        assert_eq!(state.full_eq(), Some(eq.into()));
         assert_eq!(live_filters(&state), 1);
     }
 
