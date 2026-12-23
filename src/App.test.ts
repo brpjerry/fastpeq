@@ -107,14 +107,13 @@ vi.mock("./lib/api", () => {
     applyPreset: ok(),
     toggleBypass: ok(),
     captureCurrent: ok(),
-    deletePreset: vi.fn(() => Promise.resolve({ revision: null, variants: null })),
-    restoreRevision: ok(),
+    deletePreset: vi.fn(() => Promise.resolve({ file: null, revision: null, variants: null })),
+    restorePreset: ok(),
     createVariant: ok(),
     selectVariant: ok(),
     deleteVariant: vi.fn(() => Promise.resolve(null)),
     restoreVariant: ok(),
     renameVariant: ok(),
-    restoreVariants: ok(),
     renamePreset: ok(),
     setCategory: ok(),
     savePreset: ok(),
@@ -1067,6 +1066,7 @@ describe("App preset preview", () => {
   it("deletes through the same archival path as the row's X, with Undo", async () => {
     withLibrary();
     vi.mocked(api.deletePreset).mockResolvedValue({
+      file: "Sennheiser HD600.txt",
       revision: "1783300512345-delete",
       variants: null,
     });
@@ -1087,12 +1087,14 @@ describe("App preset preview", () => {
 });
 
 describe("App undo-delete", () => {
-  it("offers Undo when delete returns a revision, and restores on click", async () => {
+  it("offers Undo after a delete, and restores all of the preset on click", async () => {
     withLibrary();
-    vi.mocked(api.deletePreset).mockResolvedValue({
+    const receipt = {
+      file: "Sennheiser HD600.txt",
       revision: "1783300512345-delete",
-      variants: null,
-    });
+      variants: { archive: ".variants-1783300512345", selected: "Dekoni" },
+    };
+    vi.mocked(api.deletePreset).mockResolvedValue(receipt);
     const { container } = render(App);
     await waitFor(() => expect(rows(container).length).toBe(2));
 
@@ -1105,7 +1107,7 @@ describe("App undo-delete", () => {
     await fireEvent.click(undo);
 
     await waitFor(() =>
-      expect(api.restoreRevision).toHaveBeenCalledWith("Sennheiser HD600", "1783300512345-delete"),
+      expect(api.restorePreset).toHaveBeenCalledWith("Sennheiser HD600", receipt),
     );
     // The category captured before the delete is re-applied on undo.
     await waitFor(() =>
@@ -1120,8 +1122,8 @@ describe("App undo-delete", () => {
 
   it("shows a plain toast (no dead Undo button) when nothing was snapshotted", async () => {
     withLibrary();
-    vi.mocked(api.deletePreset).mockResolvedValue({ revision: null, variants: null });
-    vi.mocked(api.restoreRevision).mockClear(); // call counts persist across tests here
+    vi.mocked(api.deletePreset).mockResolvedValue({ file: null, revision: null, variants: null });
+    vi.mocked(api.restorePreset).mockClear(); // call counts persist across tests here
     const { container } = render(App);
     await waitFor(() => expect(rows(container).length).toBe(2));
 
@@ -1129,7 +1131,7 @@ describe("App undo-delete", () => {
     await waitFor(() => expect(container.querySelector(".toast")).toBeTruthy());
     expect(container.querySelector(".toast")!.textContent).toContain("Deleted");
     expect(container.querySelector(".toast-action")).toBeNull();
-    expect(api.restoreRevision).not.toHaveBeenCalled();
+    expect(api.restorePreset).not.toHaveBeenCalled();
   });
 
   // The deleted preset's view state (imported measurement, target, offset) is
@@ -1141,6 +1143,7 @@ describe("App undo-delete", () => {
     async function deleteHd600() {
       withLibrary();
       vi.mocked(api.deletePreset).mockResolvedValue({
+        file: "Sennheiser HD600.txt",
         revision: "1783300512345-delete",
         variants: null,
       });
@@ -1686,36 +1689,5 @@ describe("App sub-presets", () => {
     await fireEvent.click(gear);
     await waitFor(() => expect(rows(container).length).toBe(2));
     expect(rowFor(container, "Sennheiser HD650").querySelector(".variants")).toBeTruthy();
-  });
-
-  it("undoing a preset delete brings its variants back and re-selects", async () => {
-    withVariants();
-    vi.mocked(api.deletePreset).mockResolvedValue({
-      revision: "1783300512345-delete",
-      variants: { archive: ".variants-1783300512345", selected: "Dekoni" },
-    });
-    vi.mocked(api.restoreVariants).mockClear();
-    const { container } = render(App);
-    await waitFor(() => expect(rows(container).length).toBe(2));
-
-    await fireEvent.click(rowFor(container, "Sennheiser HD600").querySelector(".danger.icon")!);
-    await waitFor(() => expect(container.querySelector(".toast-action")).toBeTruthy());
-    await fireEvent.click(container.querySelector(".toast-action")!);
-
-    await waitFor(() =>
-      expect(api.restoreRevision).toHaveBeenCalledWith("Sennheiser HD600", "1783300512345-delete"),
-    );
-    await waitFor(() =>
-      expect(api.restoreVariants).toHaveBeenCalledWith(
-        "Sennheiser HD600",
-        ".variants-1783300512345",
-      ),
-    );
-    await waitFor(() =>
-      expect(api.selectVariant).toHaveBeenCalledWith("Sennheiser HD600", "Dekoni"),
-    );
-    await waitFor(() =>
-      expect(container.querySelector(".toast")!.textContent).toContain("Restored"),
-    );
   });
 });

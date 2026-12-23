@@ -761,8 +761,7 @@
 
   /** Load a revision into the editor as an UNSAVED edit: it plays live and
    *  lights Save, but only reaches the preset file when Save is clicked -
-   *  restoring never writes by itself. (Undo-delete still uses the backend
-   *  `restore_revision`, where there is no editor state to load into.) */
+   *  restoring never writes by itself. */
   async function restoreRevision(rev: api.Revision) {
     try {
       const config = await api.getRevision(name, rev.id);

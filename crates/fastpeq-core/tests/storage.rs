@@ -1199,8 +1199,89 @@ fn parent_rename_moves_variants_dir_and_selection() {
     assert!(presets.path().join("HD 600.txt").exists(), "nothing moved");
 }
 
+/// A preset file as someone tuned it by hand: a preamp lower than needed, one for
+/// a single channel, a 0 dB band kept for later and odd spacing.
+const HAND_TUNED: &str = "Preamp: -9 dB\nChannel: L\nPreamp: -1.5 dB\nChannel: ALL\n\
+    Filter 1: ON PK Fc 1000 Hz Gain 3 dB Q 1\n\n\
+    Filter  7: ON PK Fc 4000 Hz Gain 0 dB Q 2\n";
+
+// Bugs caught: 0, False positives: 0
 #[test]
-fn parent_delete_parks_variants_and_restore_variants_brings_them_back() {
+fn undoing_a_delete_brings_back_the_exact_file() {
+    let (_apo, presets, manager) = history_manager("undo-exact");
+    let path = presets.path().join("HD600.txt");
+    fs::write(&path, HAND_TUNED).unwrap();
+
+    let receipt = manager.delete_preset("HD600").unwrap();
+    assert!(!path.exists());
+    manager.restore_preset("HD600", &receipt).unwrap();
+
+    assert_eq!(fs::read_to_string(&path).unwrap(), HAND_TUNED);
+    // It is a preset again, not a deleted one its History offers to restore.
+    assert!(manager.preset_history("HD600").unwrap().is_empty());
+}
+
+/// The preset file was changed by hand since its sub-preset was last saved, so
+/// the two differ.
+// Bugs caught: 0, False positives: 0
+#[test]
+fn undoing_a_delete_brings_back_the_exact_file_of_a_preset_with_variants() {
+    let (_apo, presets, manager) = history_manager("undo-exact-variants");
+    manager.save_preset("HD600", &band(1000.0, 3.0)).unwrap();
+    manager.create_variant("HD600", "Dekoni").unwrap();
+    manager.save_preset("HD600", &band(2000.0, -2.0)).unwrap();
+    let path = presets.path().join("HD600.txt");
+    let variants = presets.path().join(".variants/HD600");
+    let read = |file: &str| fs::read_to_string(variants.join(file)).unwrap();
+    fs::write(&path, HAND_TUNED).unwrap();
+    let before = [read("Default.txt"), read("Dekoni.txt")];
+
+    let receipt = manager.delete_preset("HD600").unwrap();
+    assert!(!variants.exists());
+    manager.restore_preset("HD600", &receipt).unwrap();
+
+    assert_eq!(fs::read_to_string(&path).unwrap(), HAND_TUNED);
+    assert_eq!([read("Default.txt"), read("Dekoni.txt")], before);
+    assert_eq!(
+        manager.variant_sets().unwrap()["HD600"],
+        set(&["Default", "Dekoni"], "Dekoni")
+    );
+}
+
+// Bugs caught: 0, False positives: 0
+#[test]
+fn undoing_a_delete_falls_back_to_the_history_when_the_file_is_gone() {
+    let (_apo, presets, manager) = history_manager("undo-fallback");
+    let eq = band(1000.0, 3.0);
+    manager.save_preset("P", &eq).unwrap();
+    let receipt = manager.delete_preset("P").unwrap();
+    let archived = receipt.file.as_ref().unwrap();
+    fs::remove_file(presets.path().join(".history/.deleted/P").join(archived)).unwrap();
+
+    manager.restore_preset("P", &receipt).unwrap();
+
+    let restored = manager.load_preset("P").unwrap();
+    assert_eq!(fastpeq_core::history::normalize(&restored), eq);
+    assert!(manager.preset_history("P").unwrap().is_empty());
+}
+
+// Bugs caught: 0, False positives: 0
+#[test]
+fn undoing_a_delete_never_replaces_a_new_preset_of_that_name() {
+    let (_apo, _presets, manager) = history_manager("undo-taken");
+    manager.save_preset("P", &band(1000.0, 3.0)).unwrap();
+    let receipt = manager.delete_preset("P").unwrap();
+    let newer = band(2000.0, -2.0);
+    manager.save_preset("P", &newer).unwrap();
+
+    let refused = manager.restore_preset("P", &receipt).unwrap_err();
+
+    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(manager.load_preset("P").unwrap(), newer);
+}
+
+#[test]
+fn parent_delete_parks_variants_and_undo_brings_them_back() {
     use std::io::ErrorKind;
     let (_apo, presets, manager) = history_manager("var-parent-delete");
     let stock = band(1000.0, 3.0);
@@ -1219,8 +1300,7 @@ fn parent_delete_parks_variants_and_restore_variants_brings_them_back() {
     manager.save_preset("HD600", &pads).unwrap();
 
     let receipt = manager.delete_preset("HD600").unwrap();
-    let revision = receipt.revision.expect("undo handle");
-    let parked = receipt.variants.expect("variants were parked");
+    let parked = receipt.variants.clone().expect("variants were parked");
     assert_eq!(parked.selected.as_deref(), Some("Dekoni"));
     assert!(
         parked.archive.starts_with(".variants-"),
@@ -1239,10 +1319,7 @@ fn parent_delete_parks_variants_and_restore_variants_brings_them_back() {
     assert!(manager.variant_sets().unwrap().is_empty());
     assert!(manager.list_presets().unwrap().is_empty());
 
-    // Undo: the preset, then its variants, then the selection.
-    manager.restore_revision("HD600", &revision).unwrap();
-    manager.restore_variants("HD600", &parked.archive).unwrap();
-    manager.select_variant("HD600", "Dekoni").unwrap();
+    manager.restore_preset("HD600", &receipt).unwrap();
     assert!(!archive.exists());
     assert_eq!(
         manager.variant_sets().unwrap()["HD600"],
