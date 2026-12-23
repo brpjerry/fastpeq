@@ -1026,13 +1026,14 @@
    *  these changes: the last of an ongoing drag is written, and an A/B compare
    *  with its loudness matching ends. */
   export function takeDraft(): EditorDraft | null {
-    if (!dirty || loading || locked) return null;
+    if (loading || locked) return draft; // not back in here yet
+    if (!dirty) return null;
     applyThrottle.settle();
     if (matchArmed) {
       comparing = false;
       matchArmed = false;
       matchOff = false;
-      api.applyLive(buildConfig(false), livePregain, false, true).catch(() => {});
+      api.applyLive(buildConfig(false), deviceStage, false, true).catch(() => {});
     }
     return {
       name,

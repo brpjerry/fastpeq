@@ -1163,6 +1163,19 @@ describe("App unsaved changes while Settings or Hotkeys takes the editor's place
   });
 
   // Bugs caught: 0, False positives: 0
+  it("wait on while the preset's file can't be read", async () => {
+    const container = await edited();
+    await page(container, ".gear");
+    vi.mocked(api.getPreset).mockRejectedValueOnce("locked");
+    await page(container, ".gear");
+    await waitFor(() => expect(container.querySelector(".load-failed")).toBeTruthy());
+    await page(container, ".kbd-btn");
+    await page(container, ".kbd-btn");
+    await waitFor(() => expect(gain(container)?.value).toBe("5"));
+    expect(save(container).disabled).toBe(false);
+  });
+
+  // Bugs caught: 0, False positives: 0
   it("stay with their preset when the presets folder changes", async () => {
     const container = await edited();
     await page(container, ".gear");
