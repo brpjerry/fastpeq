@@ -14,6 +14,11 @@ Cargo application-version records, including the relevant lockfile records. Do
 not use `npm version`, and do not modify dependency versions in lockfiles while
 doing an application version bump.
 
+## Releasing
+
+Follow "Releasing" in the README. In particular, the E2E workflow must have
+passed on the commit before it is tagged; nothing else checks that.
+
 ## Installers
 
 `src-tauri/main.wxs` is a **vendored copy** of tauri-bundler's stock WiX

@@ -6,8 +6,6 @@
 //
 // Prerequisites (see e2e/README.md):
 //   - cargo install tauri-driver
-//   - msedgedriver matching the installed WebView2 runtime, at
-//     e2e/drivers/msedgedriver.exe (or set MSEDGEDRIVER)
 //   - a debug build: npm run build && cargo build -p fastpeq
 import { browser } from "@wdio/globals";
 import { spawn } from "node:child_process";
@@ -15,12 +13,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { allowDebuggingOnRunner, ensureDriver } from "./helpers/driver.js";
 import { DATA_DIR, seed } from "./helpers/seed.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const application = path.resolve(__dirname, "..", "target", "debug", "fastpeq.exe");
 const tauriDriverBin = path.resolve(os.homedir(), ".cargo", "bin", "tauri-driver.exe");
+// Kept in step with the WebView2 runtime by onPrepare, unless MSEDGEDRIVER names one.
 const nativeDriver =
   process.env.MSEDGEDRIVER || path.resolve(__dirname, "drivers", "msedgedriver.exe");
 
@@ -53,17 +53,18 @@ export const config = {
   logLevel: "warn",
 
   // Fail fast with actionable messages, then seed a fresh library before launch.
-  onPrepare() {
+  async onPrepare() {
     if (!fs.existsSync(application)) {
       throw new Error(
         `Debug app missing at ${application}. Build it first: npm run build && cargo build -p fastpeq`,
       );
     }
-    if (!fs.existsSync(nativeDriver)) {
-      throw new Error(
-        `msedgedriver not found at ${nativeDriver}. Set MSEDGEDRIVER or drop a build matching the WebView2 runtime there (see e2e/README.md).`,
-      );
+    if (!process.env.MSEDGEDRIVER) {
+      await ensureDriver(nativeDriver);
+    } else if (!fs.existsSync(nativeDriver)) {
+      throw new Error(`MSEDGEDRIVER points to a file that doesn't exist: ${nativeDriver}`);
     }
+    allowDebuggingOnRunner(path.basename(application));
     seed();
     fs.mkdirSync(WEBVIEW_DIR, { recursive: true }); // seed() wiped DATA_DIR
   },

@@ -1,14 +1,18 @@
 // "Start with Windows" against the real app: the Settings switch -> the Rust
-// command -> the actual HKCU Run key that Task Manager's Startup apps tab reads.
+// command -> the actual Run key that Task Manager's Startup apps tab reads.
 //
 // Unlike the other smokes this touches machine state outside the throwaway data
 // dir, so it saves whatever `fastpeq` entry the machine already has (an
 // installed copy may legitimately be registered) and puts it back afterwards.
 import { browser, $, $$, expect } from "@wdio/globals";
 import { execFileSync } from "node:child_process";
+import { onHostedRunner } from "../helpers/driver.js";
 
-const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
-const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
+// The entry belongs to the user (HKCU). Only an elevated app registers it for the whole
+// machine (HKLM) instead, and on GitHub's runners every app is elevated.
+const HIVE = onHostedRunner ? "HKLM" : "HKCU";
+const RUN_KEY = String.raw`${HIVE}\Software\Microsoft\Windows\CurrentVersion\Run`;
+const APPROVED_KEY = String.raw`${HIVE}\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
 const NAME = "fastpeq";
 
 // `reg` exits non-zero when the value doesn't exist, which is the common case
@@ -117,6 +121,7 @@ describe("start with Windows", () => {
     expect(runValue()).toBe(null);
   });
 
+  // Bugs caught: 0, False positives: 1
   it("registers a Run entry pointing at the exe with --minimized", async () => {
     await (await startupSwitch()).click();
     await browser.waitUntil(() => runValue() !== null, {

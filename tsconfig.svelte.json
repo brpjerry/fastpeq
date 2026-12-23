@@ -1,0 +1,7 @@
+{
+  // For svelte-check only. TypeScript 7 reads .svelte files through this mapper, and
+  // `vp check` rejects a tsconfig.json that has one.
+  "extends": "./tsconfig.json",
+  "exclude": ["src/svelte-modules.d.ts"],
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper", "include": ["src/**/*"] }]
+}
