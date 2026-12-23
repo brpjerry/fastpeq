@@ -10,8 +10,9 @@
 // calls; bindgen pulls in each item's dependencies (PROPVARIANT's union
 // members, IStream, ...) on its own.
 
-// One module, no `Windows::Win32` nesting.
---flat
+// Typed function wrappers, such as a `CoCreateInstance` that returns the
+// requested interface. The default style emits bare extern functions.
+--full
 
 // Emit `_Impl` traits only for interfaces the app implements with
 // `#[implement]`. Without this, bindgen emits one for every Win32 interface.

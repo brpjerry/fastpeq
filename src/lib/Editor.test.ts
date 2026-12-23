@@ -413,6 +413,77 @@ describe("Editor", () => {
     }
   });
 
+  describe("when the preset's file can't be read", () => {
+    const REV = { id: "1783300000000-save", savedAtMs: 1783300000000, op: "save", tag: null };
+    const add = (root: ParentNode) => root.querySelector<HTMLButtonElement>(".band-actions .add")!;
+    const saveBtn = (root: ParentNode) => root.querySelector<HTMLButtonElement>("button.primary")!;
+
+    /** An editor whose preset just failed to load, and will load next time. */
+    async function renderUnreadable() {
+      vi.mocked(api.applyLive).mockClear();
+      vi.mocked(api.savePreset).mockClear();
+      vi.mocked(api.getPreset).mockRejectedValueOnce("not valid UTF-8");
+      const view = renderEditor(cfg(0, [[100, 3, 1]]));
+      await waitFor(() =>
+        expect(view.container.querySelector(".panel .err")?.textContent).toContain(
+          "not valid UTF-8",
+        ),
+      );
+      return view;
+    }
+
+    // Bugs caught: 0, False positives: 0
+    it("allows no edit and no Save until it loads", async () => {
+      setAutoPreamp(true); // makes the editor write by itself
+      try {
+        const { container, component, getByText } = await renderUnreadable();
+        expect(add(container).disabled).toBe(true);
+        expect(container.querySelector(".preamp")!.closest("[inert]")).toBeTruthy();
+        await fireEvent.click(add(container));
+        const preamp = container.querySelector<HTMLInputElement>(".preamp input[type='range']")!;
+        await fireEvent.input(preamp, { target: { value: "-3" } });
+        component.reassertLive(); // as when a bypass ends
+        await new Promise((r) => setTimeout(r, 120)); // past the live-apply throttle
+
+        expect(bandCount(container)).toBe(0);
+        expect(saveBtn(container).disabled).toBe(true);
+        expect(api.applyLive).not.toHaveBeenCalled();
+        expect(container.querySelector(".panel .err")).toBeTruthy();
+
+        let read = (_: Config) => {};
+        vi.mocked(api.getPreset).mockReturnValueOnce(new Promise((done) => (read = done)));
+        await fireEvent.click(getByText("Try again"));
+        expect(add(container).disabled).toBe(true); // it takes a moment
+        read(cfg(0, [[100, 3, 1]]));
+        await waitFor(() => expect(bandCount(container)).toBe(1));
+        expect(container.querySelector(".panel .err")).toBeNull();
+        expect(add(container).disabled).toBe(false);
+      } finally {
+        setAutoPreamp(false);
+      }
+    });
+
+    // Bugs caught: 0, False positives: 0
+    it("can still restore a version from History, and undo never goes back past it", async () => {
+      vi.mocked(api.presetHistory).mockResolvedValue([REV as api.Revision]);
+      vi.mocked(api.getRevision).mockResolvedValue(cfg(0, [[500, 6, 1]]));
+      const { container } = await renderUnreadable();
+
+      await fireEvent.click(container.querySelector(".hist-btn")!);
+      await waitFor(() => expect(document.querySelector(".hist-menu .hist-restore")).toBeTruthy());
+      await fireEvent.click(document.querySelector(".hist-menu .hist-restore")!);
+      await waitFor(() => expect(bandCount(container)).toBe(1));
+      expect(container.querySelector(".panel .err")).toBeNull();
+      await fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+      expect(bandCount(container)).toBe(1);
+
+      await fireEvent.click(saveBtn(container));
+      await waitFor(() => expect(api.savePreset).toHaveBeenCalled());
+      const saved = vi.mocked(api.savePreset).mock.calls[0][1];
+      expect(saved.lines.filter((l) => l.kind === "Filter").length).toBe(1);
+    });
+  });
+
   // Bugs caught: 0, False positives: 0
   it("drops an edit still waiting to go live when another preset loads", async () => {
     const { container, rerender } = renderEditor(cfg(-10, [[1000, 0, 1]]));

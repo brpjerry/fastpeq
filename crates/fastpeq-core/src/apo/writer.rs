@@ -19,12 +19,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Serialize `config` and atomically replace the file at `path`.
 pub fn write_config_atomic(path: &Path, config: &Config) -> io::Result<()> {
-    write_atomic(path, &config_text(config), true)
+    write_atomic(path, config_text(config).as_bytes(), true)
 }
 
 /// [`write_config_atomic`] for the live `config.txt`, without the flush.
 pub fn write_config_live(path: &Path, config: &Config) -> io::Result<()> {
-    write_atomic(path, &config_text(config), false)
+    write_atomic(path, config_text(config).as_bytes(), false)
 }
 
 fn config_text(config: &Config) -> String {
@@ -38,12 +38,17 @@ pub fn write_bypass(path: &Path) -> io::Result<()> {
 
 /// Atomically write arbitrary UTF-8 text (used for sidecar metadata files).
 pub fn write_text_atomic(path: &Path, text: &str) -> io::Result<()> {
-    write_atomic(path, text, true)
+    write_atomic(path, text.as_bytes(), true)
+}
+
+/// [`write_text_atomic`] for content that may not be text at all.
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic(path, bytes, true)
 }
 
 /// [`write_text_atomic`] for a file rewritten during a drag, without the flush.
 pub fn write_text_live(path: &Path, text: &str) -> io::Result<()> {
-    write_atomic(path, text, false)
+    write_atomic(path, text.as_bytes(), false)
 }
 
 /// Copy `config_file` to `backup_path`, but only if no backup exists yet.
@@ -65,7 +70,7 @@ pub fn backup_once(config_file: &Path, backup_path: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-fn write_atomic(path: &Path, text: &str, flush: bool) -> io::Result<()> {
+fn write_atomic(path: &Path, bytes: &[u8], flush: bool) -> io::Result<()> {
     let dir = path.parent().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -76,7 +81,7 @@ fn write_atomic(path: &Path, text: &str, flush: bool) -> io::Result<()> {
 
     let tmp = unique_temp_path(path);
     let written = fs::File::create(&tmp).and_then(|mut file| {
-        file.write_all(text.as_bytes())?;
+        file.write_all(bytes)?;
         if flush { file.sync_all() } else { Ok(()) }
     });
     if let Err(e) = written.and_then(|()| fs::rename(&tmp, path)) {
