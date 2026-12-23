@@ -1,3 +1,21 @@
+<script lang="ts" module>
+  import type { SavedHistory } from "./history.svelte";
+
+  /** An editor's unsaved changes, kept while another page takes its place. */
+  export interface EditorDraft {
+    /** The preset they belong to, and the load of it they were made on. */
+    name: string;
+    reloadToken: number;
+    history: SavedHistory;
+    nextId: number;
+    hadPreamp: boolean;
+    deviceManual: number | null;
+    rawLines: string[];
+    restoredTag: string;
+    tagBaseKey: string;
+  }
+</script>
+
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -36,6 +54,7 @@
   let {
     name,
     reloadToken,
+    draft = $bindable(null),
     onApplied,
     onSaved,
     tone = { bass: 0, mid: 0, treble: 0, invert: false, swap: false },
@@ -53,6 +72,9 @@
   }: {
     name: string;
     reloadToken: number;
+    /** What `takeDraft` returned before, to go on with; set to null once it was
+     * used or turned out to be for another preset. */
+    draft?: EditorDraft | null;
     /** Shown muted after the name — the preset's selected sub-preset ("Dekoni
      * pads"), when it has one. Purely a label: the editor still reads and
      * writes the preset file, which mirrors that variant. */
@@ -501,6 +523,12 @@
       restoredTag = tag;
       tagBaseKey = tag ? eqKey() : "";
       savedConfig = cfg; // the loaded file is the "saved" baseline (B) to compare against
+      resetHistory(); // start a fresh undo history at the loaded state
+      const kept = draft;
+      draft = null;
+      if (kept?.name === presetName && kept.reloadToken === reloadToken && !readOnly) {
+        resumeDraft(kept);
+      }
     } catch (e) {
       loadError = String(e);
       bands = [];
@@ -508,9 +536,9 @@
       restoredTag = "";
       tagBaseKey = "";
       savedConfig = null;
+      resetHistory();
     } finally {
       loading = false;
-      resetHistory(); // start a fresh undo history at the loaded state
 
       // Push the live config so it reflects the derived preamp. Needed whenever the
       // applied preamp isn't the preset's raw master value: Auto (the anti-clip
@@ -545,10 +573,13 @@
   function resetHistory() {
     hist.reset(snapState());
   }
-  function restoreSnap(s: Snapshot) {
+  function showSnap(s: Snapshot) {
     bands = s.bands.map((b) => ({ ...b })); // fresh copies so later edits don't touch history
     totalPreamp = s.totalPreamp;
     balance = s.balance;
+  }
+  function restoreSnap(s: Snapshot) {
+    showSnap(s);
     schedule();
   }
   function undo() {
@@ -988,6 +1019,43 @@
     let j = 0;
     bands = bands.map((b, i) => (inView(b, i, view) ? sorted[j++] : b));
     schedule();
+  }
+
+  /** The unsaved changes, for the editor that comes back after another page took
+   *  this one's place — `null` if there are none. The live sound is left at just
+   *  these changes: the last of an ongoing drag is written, and an A/B compare
+   *  with its loudness matching ends. */
+  export function takeDraft(): EditorDraft | null {
+    if (!dirty || loading || locked) return null;
+    applyThrottle.settle();
+    if (matchArmed) {
+      comparing = false;
+      matchArmed = false;
+      matchOff = false;
+      api.applyLive(buildConfig(false), livePregain, false, true).catch(() => {});
+    }
+    return {
+      name,
+      reloadToken,
+      history: hist.take(snapState()),
+      nextId,
+      hadPreamp,
+      deviceManual,
+      rawLines: $state.snapshot(rawLines),
+      restoredTag,
+      tagBaseKey,
+    };
+  }
+  // The live sound still has these changes (see takeDraft), so nothing to write.
+  function resumeDraft(d: EditorDraft) {
+    showSnap(hist.resume(d.history));
+    nextId = d.nextId;
+    hadPreamp = d.hadPreamp;
+    deviceManual = d.deviceManual;
+    rawLines = d.rawLines;
+    restoredTag = d.restoredTag;
+    tagBaseKey = d.tagBaseKey;
+    dirty = true;
   }
 
   /** What Save would write, while there are unsaved changes — else `null`.

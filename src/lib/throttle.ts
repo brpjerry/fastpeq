@@ -14,6 +14,8 @@ export interface TrailingThrottle {
   schedule(): void;
   /** Run `fn` right now (resetting the window), dropping any pending call. */
   flush(): void;
+  /** Run the pending trailing call now, if there is one. */
+  settle(): void;
   /** Drop any pending trailing call without running it. */
   cancel(): void;
 }
@@ -63,6 +65,9 @@ export function createTrailingThrottle(fn: () => void, ms: number): TrailingThro
       else timer = setTimeout(fire, ms - elapsed);
     },
     flush: fire,
+    settle() {
+      if (timer !== null) fire();
+    },
     cancel() {
       if (timer !== null) clearTimeout(timer);
       timer = null;

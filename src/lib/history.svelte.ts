@@ -7,6 +7,9 @@ export type Snapshot = {
   balance: number;
 };
 
+/** A history to continue elsewhere (see `take` and `resume`). */
+export type SavedHistory = { entries: Snapshot[]; index: number };
+
 export function createHistory(onRestore: (s: Snapshot) => void, isComparing: () => boolean) {
   let history = $state<Snapshot[]>([]);
   let histIndex = $state(-1);
@@ -22,6 +25,17 @@ export function createHistory(onRestore: (s: Snapshot) => void, isComparing: () 
     reset(snap: Snapshot) {
       history = [snap];
       histIndex = 0;
+    },
+    /** The whole history, whose current entry is `currentSnap`. */
+    take(currentSnap: Snapshot): SavedHistory {
+      this.flush(currentSnap);
+      return { entries: $state.snapshot(history) as Snapshot[], index: histIndex };
+    },
+    /** Continue a taken history. Returns the entry it was at. */
+    resume(saved: SavedHistory): Snapshot {
+      history = saved.entries;
+      histIndex = saved.index;
+      return history[histIndex];
     },
     flush(snap: Snapshot) {
       if (history[histIndex]?.key === snap.key) return;
