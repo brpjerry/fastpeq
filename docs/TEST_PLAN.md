@@ -164,8 +164,7 @@ to manual smoke tests.
 2. ✅ **Phase 2** — the rest of Layer 1 (editor, settings, filtering, knob).
 3. ✅ **Phase 3** — the `FASTPEQ_TEST_DATA_DIR` hook and the Layer 2 smokes
    (launch, apply, bypass round-trip, create, device filter) are implemented and
-   **green on CI**. Optional follow-up: more smokes
-   (save-to-file, rename/delete) as confidence grows.
+   **green on CI**. Saving, renaming and deleting presets are covered too.
 
 ## Dependency footprint summary
 - Layer 1: ~4 small npm dev-deps, no binaries, reuses vitest.

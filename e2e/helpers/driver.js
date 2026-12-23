@@ -7,6 +7,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+// GitHub's own runners are thrown away after a run and run every app elevated, unlike a PC
+// or a self-hosted runner.
+export const onHostedRunner = process.env.RUNNER_ENVIRONMENT === "github-hosted";
+
 const DOWNLOADS = "https://msedgedriver.microsoft.com";
 const RUNTIME_KEY = "Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 
@@ -28,9 +32,13 @@ function runtimeVersion() {
   throw new Error("No WebView2 runtime found. Install it, then run the E2E smokes again.");
 }
 
+// Null when there is no driver yet, or only the rest of an interrupted download.
 function driverVersion(driver) {
-  if (!fs.existsSync(driver)) return null;
-  return execFileSync(driver, ["--version"], { encoding: "utf8" }).match(/\d+(\.\d+){3}/)?.[0];
+  try {
+    return execFileSync(driver, ["--version"], { encoding: "utf8" }).match(/\d+(\.\d+){3}/)?.[0];
+  } catch {
+    return null;
+  }
 }
 
 const major = (version) => version?.split(".")[0];
@@ -78,7 +86,7 @@ export async function ensureDriver(driver) {
  * https://learn.microsoft.com/microsoft-edge/webview2/concepts/security#for-an-elevated-host-app-use-appropriate-override-flags
  */
 export function allowDebuggingOnRunner(exeName) {
-  if (!process.env.GITHUB_ACTIONS) return;
+  if (!onHostedRunner) return;
   const policy = "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
   const flag = "--remote-debugging-port=0"; // any free port; it ends up in DevToolsActivePort
   execFileSync("reg", ["add", policy, "/v", exeName, "/d", flag, "/f"]);

@@ -6,10 +6,11 @@
 // installed copy may legitimately be registered) and puts it back afterwards.
 import { browser, $, $$, expect } from "@wdio/globals";
 import { execFileSync } from "node:child_process";
+import { onHostedRunner } from "../helpers/driver.js";
 
 // The entry belongs to the user (HKCU). Only an elevated app registers it for the whole
 // machine (HKLM) instead, and on GitHub's runners every app is elevated.
-const HIVE = process.env.GITHUB_ACTIONS ? "HKLM" : "HKCU";
+const HIVE = onHostedRunner ? "HKLM" : "HKCU";
 const RUN_KEY = String.raw`${HIVE}\Software\Microsoft\Windows\CurrentVersion\Run`;
 const APPROVED_KEY = String.raw`${HIVE}\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
 const NAME = "fastpeq";

@@ -59,7 +59,11 @@ export const config = {
         `Debug app missing at ${application}. Build it first: npm run build && cargo build -p fastpeq`,
       );
     }
-    if (!process.env.MSEDGEDRIVER) await ensureDriver(nativeDriver);
+    if (!process.env.MSEDGEDRIVER) {
+      await ensureDriver(nativeDriver);
+    } else if (!fs.existsSync(nativeDriver)) {
+      throw new Error(`MSEDGEDRIVER points to a file that doesn't exist: ${nativeDriver}`);
+    }
     allowDebuggingOnRunner(path.basename(application));
     seed();
     fs.mkdirSync(WEBVIEW_DIR, { recursive: true }); // seed() wiped DATA_DIR
