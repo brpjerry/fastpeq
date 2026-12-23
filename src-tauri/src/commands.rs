@@ -1,7 +1,7 @@
 //! IPC commands invoked from the Svelte frontend. Each is a thin wrapper that
 //! delegates to [`AppState`] and refreshes the tray when state changes.
 
-use crate::state::{ApoStatus, AppState, HardwareStatus};
+use crate::state::{ApoStatus, AppState, DeviceStage, HardwareStatus};
 use crate::tray;
 use fastpeq_core::{Category, Config, DeleteReceipt, ImportReport, OffloadMode, Tone, VariantSet};
 use std::collections::BTreeMap;
@@ -160,23 +160,24 @@ pub fn save_preset(
     Ok(())
 }
 
-/// Live preview. `pregain` (dB, `≤ 0`), when present, is the hardware device's
-/// pregain set by the editor's hardware preamp slider; `null` keeps the automatic
-/// pregain (and lets Min. APO preamp mode recompute the APO preamp). `reassert`
-/// marks a write that is no user edit, which leaves a bypass alone.
+/// Live preview. `device`, when present, is the hardware device's part as the
+/// editor's preamp sliders set it: its pregain, and the preamp the EQ needs
+/// without the device. `null` keeps the automatic pregain (and lets Min. APO
+/// preamp mode recompute the APO preamp). `reassert` marks a write that is no user
+/// edit, which leaves a bypass alone.
 #[tauri::command]
 pub fn apply_live(
     app: AppHandle,
     state: State<'_, AppState>,
     config: Config,
-    pregain: Option<f64>,
+    device: Option<DeviceStage>,
     commit: Option<bool>,
     reassert: Option<bool>,
 ) -> Result<(), String> {
     let was_bypassed = state.is_bypassed();
     state.apply_config(
         &config,
-        pregain,
+        device,
         commit.unwrap_or(false),
         reassert.unwrap_or(false),
     )?;

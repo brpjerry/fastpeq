@@ -37,10 +37,11 @@ fastpeq-hw = { path = "../crates/fastpeq-hw" }
 # (the undocumented IPolicyConfig, which isn't in the Windows metadata, so
 # `audio.rs` declares it by hand).
 #
-# Keep `windows-core` on the same version as `windows-bindgen` in
-# crates/win32-bindgen/Cargo.toml: the generated code calls `windows-core`
-# internals that only the matching `windows-bindgen` release targets. After
-# bumping both, regenerate with
-# `FASTPEQ_BLESS_BINDINGS=1 cargo test -p fastpeq-win32-bindgen`.
+# `windows-core` must be the version that `windows-bindgen` in
+# crates/win32-bindgen/Cargo.toml generates code for: the generated code calls
+# `windows-core` internals that change between releases. The two are not released
+# in step, so their version numbers can differ; the `windows-core` version in the
+# `windows-bindgen` readme (docs.rs) is the one to use. After bumping either,
+# regenerate with `FASTPEQ_BLESS_BINDINGS=1 cargo test -p fastpeq-win32-bindgen`.
 [target.'cfg(windows)'.dependencies]
-windows-core = "0.100"
+windows-core = "0.101"

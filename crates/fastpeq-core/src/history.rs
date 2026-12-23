@@ -12,7 +12,9 @@
 //! Versions deleted from the visible history and whole preset files deleted
 //! from the library are moved, not removed, into
 //! `<preset store>/.history/.deleted/<name>/`; that archive is ignored by the
-//! application's history list and version count.
+//! application's history list and version count. A preset file that can't be
+//! read as text has no normal form, so a write that replaces it first leaves an
+//! exact copy there (`PresetHistory::archive_copy`).
 //!
 //! Two invariants keep the history free of duplicates, both enforced at record
 //! time on the normalized form:
@@ -212,21 +214,26 @@ impl PresetHistory {
     /// Record `prior` (the content a mutation is about to displace) as a
     /// revision of `name`. Normalizes first, removes any older revision with
     /// the same content (invariant 1), and prunes to the newest [`KEEP_MAX`].
-    /// Returns the new revision id.
+    /// Returns the new revision id, which sorts above every other one even if
+    /// the clock has been set back since: a new entry must never be the one the
+    /// pruning takes.
     pub fn record(&self, name: &str, prior: &Config, op: RevisionOp) -> io::Result<String> {
         let text = normal_text(prior);
         let dir = self.preset_dir(name)?;
         fs::create_dir_all(&dir)?;
 
+        let existing = self.list(name)?; // newest first
+        let after_newest = existing.first().map_or(0, |r| r.saved_at_ms + 1);
+        let id = format!("{}-{}", now_ms().max(after_newest), op.as_str());
+
         // Invariant 1: the same content never appears twice — drop older copies
         // so this recording becomes the content's (single) timeline position.
-        for rev in self.list(name)? {
+        for rev in existing {
             if self.revision_text(&dir, &rev.id)?.as_deref() == Some(text.as_str()) {
                 let _ = fs::remove_file(rev_path(&dir, &rev.id));
             }
         }
 
-        let id = unique_id(&dir, op);
         // The stored file re-attaches the displaced content's tag — metadata
         // rides with its content, even though the comparisons above ignore it.
         let stored = match tag_of(prior) {
@@ -351,6 +358,16 @@ impl PresetHistory {
             .map(str::to_string))
     }
 
+    /// Copy a preset (or variant) file into the archive byte for byte, before a
+    /// write replaces it: for one that can't be read as text, which
+    /// [`record`](Self::record) needs. The source stays where it is.
+    pub(crate) fn archive_copy(&self, name: &str, source: &Path) -> io::Result<()> {
+        let bytes = fs::read(source)?;
+        let archive = self.archive_dir(name)?;
+        fs::create_dir_all(&archive)?;
+        writer::write_bytes_atomic(&unique_archive_path(&archive, source), &bytes)
+    }
+
     /// Move an archived file back to `target` — the undo of
     /// [`archive_preset`](Self::archive_preset), whose returned name is the
     /// `handle`. It comes back over IPC, so it is checked before it reaches
@@ -447,7 +464,7 @@ impl PresetHistory {
 
     /// Move `from`'s history to `to` (a preset rename). Merges file-by-file
     /// when the target already has history (renaming onto a previously-deleted
-    /// name); id collisions bump the millisecond like [`record`](Self::record).
+    /// name); id collisions bump the millisecond.
     pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
         let from_dir = self.preset_dir(from)?;
         let to_dir = self.preset_dir(to)?;
@@ -574,19 +591,6 @@ fn parse_revision(path: &Path) -> Option<Revision> {
 fn parse_id(id: &str) -> Option<(u64, RevisionOp)> {
     let (ms, op) = id.split_once('-')?;
     Some((ms.parse().ok()?, RevisionOp::from_str(op)?))
-}
-
-/// A fresh id at (or just after) now — bumping the millisecond past any
-/// existing file, so two records in the same millisecond stay distinct.
-fn unique_id(dir: &Path, op: RevisionOp) -> String {
-    let mut ms = now_ms();
-    loop {
-        let id = format!("{ms}-{}", op.as_str());
-        if !rev_path(dir, &id).exists() {
-            return id;
-        }
-        ms += 1;
-    }
 }
 
 /// Move `source` (a variants directory) into `archive` as `.variants-<ms>/`,
@@ -769,8 +773,8 @@ mod tests {
         assert_eq!(history.list("P").unwrap().len(), 2);
     }
 
-    // Bugs caught: 1 (three saves in one millisecond reuse the freed id, so the
-    // newest one sorts below an older one; not fixed yet), False positives: 0
+    // Bugs caught: 1 (three saves in one millisecond reused the freed id, so the
+    // newest one sorted below an older one), False positives: 0
     #[test]
     fn recording_duplicate_content_keeps_one_copy_at_the_newest_position() {
         let tmp = tempdir("dupe");
