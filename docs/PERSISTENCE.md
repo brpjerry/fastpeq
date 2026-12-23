@@ -199,8 +199,9 @@ the offloaded bands + pregain in two tiers:
 
 fastpeq never *reads* the EQ back from the device; the app's own files are
 always the source of truth for what to push. It only reads the firmware version
-and, on the KA17, the active preset: the EQ goes to that slot if it is USER1–3,
-otherwise fastpeq switches to USER1.
+and, before the first push of a session, the active preset slot of a KA17 or
+Space Pro. On the KA17 the EQ goes to that slot if it is USER1–3, otherwise
+fastpeq switches to USER1. On the Space Pro it always switches to Custom.
 
 ## Windows startup entry (registry, `HKCU`)
 
