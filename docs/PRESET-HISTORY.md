@@ -128,6 +128,7 @@ All in `Manager` (crates/fastpeq-core), the same layer that keeps
 | --- | --- |
 | `save_preset` over an existing file | Record the prior content (normalized) as `save` — **skipped when its normalized form matches the new content** (no snapshot spam from re-saves), and any older revision it duplicates is removed (uniqueness invariant above). |
 | `save_preset`, file absent | Nothing (imports and new presets have no prior state). |
+| `save_preset` or `restore_revision` over a file that can't be read as text (another encoding, locked) | It has no normal form to record, so its exact bytes are copied to `.history/.deleted/<name>/` before the write — the selected sub-preset's file, which is written along, likewise. If a copy can't be made, the operation fails and changes nothing. A sub-preset's file that is still readable is recorded in the preset's place. |
 | `delete_preset` | Record the prior content (normalized) as `delete` for Undo, then move the exact preset file into `.history/.deleted/<name>/` (collision-safe, so repeated deletions retain every source file). |
 | `rename_preset` | Rename `.history/<from>/` → `.history/<to>/` (merge file-by-file if the target dir exists — e.g. renaming onto a previously-deleted name). No snapshot; content didn't change. |
 | `restore_revision` (new) | Record the *current* content (if any) as `restore`, then write the revision back to `<name>.txt` with the master preamp recomputed (anti-clip over the restored bands). The restored revision file itself is removed once it matches the live preset (invariant 2). |
@@ -177,7 +178,8 @@ pub fn normalize(config: &Config) -> Config;
 (parsed, for the preview ghost). History failures on the record path should
 be **non-fatal to the user's operation** (log-and-continue): a save must
 never fail because a snapshot couldn't be written — the snapshot is the
-safety net, not the payload.
+safety net, not the payload. The exception is a file that can't be read: what
+is in it is unknown, so it is never overwritten without its copy.
 
 ### IPC surface
 

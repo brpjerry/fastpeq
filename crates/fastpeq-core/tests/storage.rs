@@ -1595,3 +1595,98 @@ fn an_imported_preset_never_inherits_variants_left_under_its_name() {
         "the old variants are parked"
     );
 }
+
+// --- A preset file that can't be read ----------------------------------------
+
+/// `text` as Notepad's "Unicode" saves it: complete, but not UTF-8.
+fn utf16(text: &str) -> Vec<u8> {
+    let units = std::iter::once(0xFEFF).chain(text.encode_utf16());
+    units.flat_map(u16::to_le_bytes).collect()
+}
+
+/// HD600 with Dekoni pads selected, whose files no longer hold UTF-8, and one
+/// older version in its History. Returns the two files and their bytes.
+fn unreadable_preset(presets: &TempDir, manager: &Manager) -> [(PathBuf, Vec<u8>); 2] {
+    manager.save_preset("HD600", &band(500.0, 1.0)).unwrap();
+    manager.create_variant("HD600", "Dekoni").unwrap();
+    manager.save_preset("HD600", &band(1000.0, 3.0)).unwrap();
+    let preset = presets.path().join("HD600.txt");
+    let variant = presets.path().join(".variants/HD600/Dekoni.txt");
+    let files = [
+        (preset, utf16("Preamp: -7 dB\n")),
+        (variant, utf16("Preamp: -8 dB\n")),
+    ];
+    for (path, bytes) in &files {
+        fs::write(path, bytes).unwrap();
+    }
+    files
+}
+
+// Bugs caught: 0, False positives: 0
+#[test]
+fn writing_over_an_unreadable_preset_keeps_its_exact_files() {
+    let save = |manager: &Manager| manager.save_preset("HD600", &band(2000.0, 5.0));
+    let restore = |manager: &Manager| {
+        let revision = manager.preset_history("HD600").unwrap()[0].id.clone();
+        manager.restore_revision("HD600", &revision)
+    };
+    let writes: [&dyn Fn(&Manager) -> std::io::Result<()>; 2] = [&save, &restore];
+    for write in writes {
+        let (_apo, presets, manager) = history_manager("unreadable");
+        let files = unreadable_preset(&presets, &manager);
+
+        write(&manager).unwrap();
+
+        let archive = presets.path().join(".history/.deleted/HD600");
+        for (path, bytes) in &files {
+            let copy = archive.join(path.file_name().unwrap());
+            assert_eq!(&fs::read(copy).unwrap(), bytes);
+        }
+        // The write itself went through, to both files.
+        assert_eq!(manager.selected_variant("HD600").as_deref(), Some("Dekoni"));
+        assert_eq!(
+            manager.store().load_variant("HD600", "Dekoni").unwrap(),
+            manager.load_preset("HD600").unwrap()
+        );
+    }
+}
+
+// Bugs caught: 0, False positives: 0
+#[test]
+fn a_save_that_cannot_keep_the_unreadable_file_changes_nothing() {
+    // No archive to copy into.
+    let (_apo, presets, manager) = history_manager("unreadable-refused");
+    let files = unreadable_preset(&presets, &manager);
+    fs::remove_dir_all(presets.path().join(".history")).unwrap();
+    fs::write(presets.path().join(".history"), "in the way").unwrap();
+    assert!(manager.save_preset("HD600", &band(2000.0, 5.0)).is_err());
+    for (path, bytes) in &files {
+        assert_eq!(&fs::read(path).unwrap(), bytes);
+    }
+
+    // A directory in the file's place stands in for a locked file: it is there,
+    // and reading it fails, on every platform.
+    let (_apo, presets, manager) = history_manager("unreadable-locked");
+    let [(preset, bytes), (variant, _)] = unreadable_preset(&presets, &manager);
+    fs::remove_file(&variant).unwrap();
+    fs::create_dir(&variant).unwrap();
+    assert!(manager.save_preset("HD600", &band(2000.0, 5.0)).is_err());
+    assert_eq!(fs::read(&preset).unwrap(), bytes);
+}
+
+// Bugs caught: 0, False positives: 0
+#[test]
+fn saving_over_an_unreadable_preset_records_what_its_variant_still_holds() {
+    let (_apo, presets, manager) = history_manager("unreadable-mirror");
+    let old = band(1000.0, 3.0);
+    manager.save_preset("HD600", &old).unwrap();
+    manager.create_variant("HD600", "Dekoni").unwrap();
+    // Only the preset file was edited by hand; the save overwrites both.
+    fs::write(presets.path().join("HD600.txt"), utf16("Preamp: -7 dB\n")).unwrap();
+
+    manager.save_preset("HD600", &band(2000.0, 5.0)).unwrap();
+
+    let history = manager.preset_history("HD600").unwrap();
+    assert_eq!(history.len(), 1, "{history:?}");
+    assert_eq!(manager.load_revision("HD600", &history[0].id).unwrap(), old);
+}

@@ -112,20 +112,54 @@ impl Manager {
     }
 
     pub fn save_preset(&self, name: &str, config: &Config) -> io::Result<()> {
-        // Snapshot the content this save displaces — before the write, so a
-        // crash mid-save can't lose it. Skipped when nothing audible changes
-        // (the comparison is on the normalized form: preamp and no-op filters
-        // don't count).
-        let history = self.history();
-        if let Ok(prior) = self.store.load(name)
-            && history::normalize(&prior) != history::normalize(config)
-        {
-            log_history(history.record(name, &prior, RevisionOp::Save));
-        }
+        self.keep_displaced(name, config, RevisionOp::Save)?;
         self.write_preset(name, config)?;
         // Invariant 2: the preset's new content must not linger as a revision
         // (e.g. the user hand-edited their way back to an old snapshot).
-        log_history(history.remove_matching(name, config));
+        log_history(self.history().remove_matching(name, config));
+        Ok(())
+    }
+
+    /// Keep what writing `incoming` over `name` displaces — before the write, so
+    /// a crash halfway can't lose it. Normally that is a snapshot in the history,
+    /// skipped when nothing audible changes (the comparison is on the normalized
+    /// form: preamp and no-op filters don't count).
+    ///
+    /// A file that is there but can't be read as text (saved by hand in another
+    /// encoding, locked) can't be snapshotted, so its exact bytes go to the
+    /// archive. An error means they couldn't: don't write then, or they are gone.
+    fn keep_displaced(&self, name: &str, incoming: &Config, op: RevisionOp) -> io::Result<()> {
+        let path = self.store.path_for(name)?;
+        if !path.exists() {
+            return Ok(());
+        }
+        let mut files = vec![path];
+        if let Some(variant) = self.selected_variant(name) {
+            files.push(self.store.variant_path(name, &variant)?); // written along
+        }
+        let history = self.history();
+        // The variant's file mirrors the preset's, so one snapshot covers both.
+        let mut prior = None;
+        for file in &files {
+            match fs::read_to_string(file) {
+                Ok(text) => {
+                    prior.get_or_insert_with(|| parse(&text));
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => history.archive_copy(name, file).map_err(|e| {
+                    let file = file.file_name().unwrap_or_default().to_string_lossy();
+                    io::Error::new(
+                        e.kind(),
+                        format!("{file} can't be read, and a copy of it could not be kept: {e}"),
+                    )
+                })?,
+            }
+        }
+        if let Some(prior) = prior
+            && history::normalize(&prior) != history::normalize(incoming)
+        {
+            log_history(history.record(name, &prior, op));
+        }
         Ok(())
     }
 
@@ -530,11 +564,7 @@ impl Manager {
     pub fn restore_revision(&self, name: &str, id: &str) -> io::Result<()> {
         let history = self.history();
         let restored = with_recomputed_preamp(history.load(name, id)?);
-        if let Ok(current) = self.store.load(name)
-            && history::normalize(&current) != history::normalize(&restored)
-        {
-            log_history(history.record(name, &current, RevisionOp::Restore));
-        }
+        self.keep_displaced(name, &restored, RevisionOp::Restore)?;
         self.write_preset(name, &restored)?;
         // The restored revision now IS the preset — invariant 2 removes it.
         log_history(history.remove_matching(name, &restored));
