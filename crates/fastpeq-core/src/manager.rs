@@ -217,37 +217,52 @@ impl Manager {
     /// Undo a preset delete: move the exact file back, and its variants with the
     /// selection they had. Should the file be gone from the archive, the `delete`
     /// revision takes its place, with what a snapshot leaves out: the master
-    /// preamp (recomputed) and 0 dB filters. A preset that has the name by now is
-    /// not clobbered. The caller restores the category.
+    /// preamp (recomputed) and 0 dB filters. Variants that are gone stay gone. A
+    /// preset that has the name by now is not clobbered. The caller restores the
+    /// category.
     pub fn restore_preset(&self, name: &str, receipt: &DeleteReceipt) -> io::Result<()> {
         let target = self.store.path_for(name)?;
+        if target.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("preset already exists: {name}"),
+            ));
+        }
+        // The variants first: a directory with a file in use can't move, and then
+        // nothing has.
+        let mut selected = None;
+        if let Some(parked) = &receipt.variants {
+            match self.restore_variants(name, &parked.archive) {
+                Ok(()) => selected = parked.selected.as_deref(),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
         let history = self.history();
-        let gone = || {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("nothing left to restore: {name}"),
-            )
-        };
         let moved = match &receipt.file {
             Some(file) => history.unarchive_file(name, file, &target),
-            None => Err(gone()),
+            None => Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("nothing left to restore: {name}"),
+            )),
         };
-        let exact = match (moved, &receipt.revision) {
-            (Ok(()), _) => true,
+        match (moved, &receipt.revision) {
+            (Ok(()), _) => {
+                if let Some(variant) = selected {
+                    self.set_selected(name, Some(variant))?;
+                }
+            }
             (Err(e), Some(revision)) if e.kind() == io::ErrorKind::NotFound => {
-                self.restore_revision(name, revision)?;
-                false
+                let snapshot = history.load(name, revision)?;
+                self.store.save(name, &with_recomputed_preamp(snapshot))?;
+                // The variant's own file is exact, so it beats the snapshot.
+                if let Some(variant) = selected
+                    && self.store.variant_exists(name, variant)
+                {
+                    self.select_variant(name, variant)?;
+                }
             }
             (Err(e), _) => return Err(e),
-        };
-        if let Some(parked) = &receipt.variants {
-            self.restore_variants(name, &parked.archive)?;
-            match &parked.selected {
-                Some(variant) if exact => self.set_selected(name, Some(variant))?,
-                // The variant's own file is exact, so it beats the snapshot.
-                Some(variant) => self.select_variant(name, variant)?,
-                None => {}
-            }
         }
         // Invariant 2, which takes the `delete` revision: it is a preset again.
         if let Ok(restored) = self.store.load(name) {

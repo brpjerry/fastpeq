@@ -1120,7 +1120,7 @@ describe("App undo-delete", () => {
     expect(container.querySelector(".toast-action")).toBeNull();
   });
 
-  it("shows a plain toast (no dead Undo button) when nothing was snapshotted", async () => {
+  it("shows a plain toast (no dead Undo button) when nothing was set aside", async () => {
     withLibrary();
     vi.mocked(api.deletePreset).mockResolvedValue({ file: null, revision: null, variants: null });
     vi.mocked(api.restorePreset).mockClear(); // call counts persist across tests here

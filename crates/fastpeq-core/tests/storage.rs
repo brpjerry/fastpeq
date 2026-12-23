@@ -1265,19 +1265,53 @@ fn undoing_a_delete_falls_back_to_the_history_when_the_file_is_gone() {
     assert!(manager.preset_history("P").unwrap().is_empty());
 }
 
+/// The preset's variants may be gone along with its file, or still be there.
+// Bugs caught: 0, False positives: 0
+#[test]
+fn undoing_a_delete_from_the_history_brings_back_the_variants_that_are_left() {
+    for all_gone in [false, true] {
+        let (_apo, presets, manager) = history_manager("undo-fallback-variants");
+        manager.save_preset("HD600", &band(1000.0, 3.0)).unwrap();
+        manager.create_variant("HD600", "Dekoni").unwrap();
+        let mut exact = band(2000.0, -2.0);
+        exact.lines.push(Line::Raw("# by hand".into()));
+        manager.save_preset("HD600", &exact).unwrap();
+        let receipt = manager.delete_preset("HD600").unwrap();
+        let archive = presets.path().join(".history/.deleted/HD600");
+        if all_gone {
+            fs::remove_dir_all(archive).unwrap();
+        } else {
+            fs::remove_file(archive.join(receipt.file.as_ref().unwrap())).unwrap();
+        }
+
+        manager.restore_preset("HD600", &receipt).unwrap();
+
+        assert_eq!(manager.load_preset("HD600").unwrap(), exact);
+        assert_eq!(
+            manager.selected_variant("HD600").as_deref(),
+            (!all_gone).then_some("Dekoni")
+        );
+    }
+}
+
 // Bugs caught: 0, False positives: 0
 #[test]
 fn undoing_a_delete_never_replaces_a_new_preset_of_that_name() {
-    let (_apo, _presets, manager) = history_manager("undo-taken");
-    manager.save_preset("P", &band(1000.0, 3.0)).unwrap();
-    let receipt = manager.delete_preset("P").unwrap();
-    let newer = band(2000.0, -2.0);
-    manager.save_preset("P", &newer).unwrap();
+    for file_gone in [false, true] {
+        let (_apo, _presets, manager) = history_manager("undo-taken");
+        manager.save_preset("P", &band(1000.0, 3.0)).unwrap();
+        let mut receipt = manager.delete_preset("P").unwrap();
+        if file_gone {
+            receipt.file = None; // then the history would have it
+        }
+        let newer = band(2000.0, -2.0);
+        manager.save_preset("P", &newer).unwrap();
 
-    let refused = manager.restore_preset("P", &receipt).unwrap_err();
+        let refused = manager.restore_preset("P", &receipt).unwrap_err();
 
-    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
-    assert_eq!(manager.load_preset("P").unwrap(), newer);
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(manager.load_preset("P").unwrap(), newer);
+    }
 }
 
 #[test]
