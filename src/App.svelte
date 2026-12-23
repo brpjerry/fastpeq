@@ -417,9 +417,9 @@
       }
     });
 
-  // Deleting is a single click, so it's undoable: the backend snapshots the
-  // preset into its history and returns the revision id; the toast offers Undo
-  // for a beat. The per-preset view state (imported measurement, target) is
+  // Deleting is a single click, so it's undoable: the backend moves the preset's
+  // files into its archive and returns where they are; the toast offers Undo for
+  // a beat. The per-preset view state (imported measurement, target) is
   // cleared only when the toast expires, so an undo finds it intact.
   const remove = (name: string) =>
     guard(async () => {
@@ -427,7 +427,7 @@
       const receipt = await api.deletePreset(name);
       if (selected === name) selected = null;
       await reload();
-      if (receipt.revision) {
+      if (receipt.file || receipt.revision) {
         showToast(
           {
             text: `Deleted “${name}”`,
@@ -437,23 +437,16 @@
           8000,
         );
       } else {
-        // Nothing was snapshotted (history unavailable) — no dead Undo button.
+        // There was no file left to set aside — no dead Undo button.
         clearPresetView(name);
         flash(`Deleted “${name}”`);
       }
     });
 
-  // Undo brings back the preset file, then its parked variants (re-selecting
-  // the one that was selected, which also restores the exact file rather than
-  // the normalized snapshot), then its category.
+  // Undo brings back the preset with its variants, then its category.
   const undoDelete = (name: string, receipt: api.DeleteReceipt, category: string | null) =>
     guard(async () => {
-      if (!receipt.revision) return;
-      await api.restoreRevision(name, receipt.revision);
-      if (receipt.variants) {
-        await api.restoreVariants(name, receipt.variants.archive);
-        if (receipt.variants.selected) await api.selectVariant(name, receipt.variants.selected);
-      }
+      await api.restorePreset(name, receipt);
       if (category !== null) await api.setCategory(name, category);
       await reload();
       selected = name; // bring the resurrected preset back into the editor
