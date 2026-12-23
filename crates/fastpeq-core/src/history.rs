@@ -769,6 +769,8 @@ mod tests {
         assert_eq!(history.list("P").unwrap().len(), 2);
     }
 
+    // Bugs caught: 1 (three saves in one millisecond reuse the freed id, so the
+    // newest one sorts below an older one; not fixed yet), False positives: 0
     #[test]
     fn recording_duplicate_content_keeps_one_copy_at_the_newest_position() {
         let tmp = tempdir("dupe");

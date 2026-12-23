@@ -63,6 +63,8 @@ describe("filter metadata", () => {
   it("defaults Q per kind", () => {
     expect(defaultQ("Peak")).toBe(1);
     expect(defaultQ("LowShelfQ")).toBeCloseTo(Math.SQRT1_2, 6);
+    // What a band newly switched to Notch starts at, not what APO runs without one.
+    expect(defaultQ("Notch")).toBeCloseTo(Math.SQRT1_2, 6);
   });
   it("lets only the Q shelves take a slope", () => {
     expect(kindHasSlope("LowShelfQ")).toBe(true);
@@ -199,6 +201,12 @@ describe("apoBiquad", () => {
     expect(apoBiquad(filter("Peak", 100, 6, null))).toEqual({ freq: 100, q: 1 });
     expect(apoBiquad(filter("LowPass", 100, 0, 2))).toEqual({ freq: 100, q: 2 });
   });
+  // Bugs caught: 0, False positives: 0
+  it("gives a notch with no Q Equalizer APO's Q of 30", () => {
+    expect(apoBiquad(filter("Notch", 100, 0, null))).toEqual({ freq: 100, q: 30 });
+    expect(apoBiquad(filter("Notch", 100, 0, 0))).toEqual({ freq: 100, q: 30 });
+    expect(apoBiquad(filter("Notch", 100, 0, 2))).toEqual({ freq: 100, q: 2 });
+  });
   it("draws a corner LS as the LSC it amounts to", () => {
     const probe = [20, 60, 100, 150, 400, 2000];
     const centre = apoBiquad(filter("LowShelf", 100, 6, 0.7))!.freq;
@@ -227,6 +235,22 @@ describe("parseConfigEq Q seeding", () => {
     const [shelf, pk] = qs(line("LowShelfQ", null), line("Peak", null));
     expect(shelf).toBeCloseTo(0.668809, 6); // S = 0.9 at +6 dB
     expect(pk).toBe(1);
+  });
+  // Bugs caught: 0, False positives: 0
+  it("seeds a notch's missing Q with 30, and so draws it narrow", () => {
+    const { filters } = parseConfigEq({
+      lines: [line("Notch", null), line("Notch", 0), line("Notch", 2)],
+    });
+    expect(filters.map((f) => f.q)).toEqual([30, 30, 2]);
+    // It cuts right next to Fc and is flat an octave away, where a Q-0.71 one
+    // still cuts ~3 dB.
+    const [near, octave] = responseCurve([filters[0]], 0, [101, 200]);
+    expect(near).toBeLessThan(-3);
+    expect(octave).toBeCloseTo(0, 1);
+  });
+  // Bugs caught: 0, False positives: 0
+  it("keeps a peak's Q of 0, with which Equalizer APO skips it", () => {
+    expect(qs(line("Peak", 0), line("AllPass", 0))).toEqual([0, 0]);
   });
   it("leaves the other types without a Q unless their line had one", () => {
     expect(qs(line("LowShelf", null), line("LowShelf", 0.7), line("LowPass", null))).toEqual([

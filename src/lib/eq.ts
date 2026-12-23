@@ -51,9 +51,13 @@ export const kindHasGain = (k: FilterKind) => GAIN_KINDS.has(k);
 /** The types that always carry a Q (the editor shows and seeds one). The others
  *  — LS/HS/LP/HP — may still be given one, which Equalizer APO honours. */
 export const kindHasQ = (k: FilterKind) => Q_KINDS.has(k);
-/** The Q seeded for a type when it has none: 1 for a peak, otherwise 1/√2 —
- *  mirrors `FilterKind::default_q` in crates/fastpeq-core/src/apo/model.rs. */
+/** The Q a band starts with when the user switches it to a type that needs one:
+ *  1 for a peak, otherwise 1/√2. */
 export const defaultQ = (k: FilterKind) => (k === "Peak" ? 1 : Math.SQRT1_2);
+/** The Q of a non-shelf band whose line gives none: [defaultQ], except the 30
+ *  Equalizer APO runs a notch at — mirrors `FilterKind::default_q` in
+ *  crates/fastpeq-core/src/apo/model.rs. */
+const unstatedQ = (k: FilterKind) => (k === "Notch" ? 30 : defaultQ(k));
 /** The types that can take a slope in dB/octave in place of their Q. */
 export const kindHasSlope = (k: FilterKind) => k === "LowShelfQ" || k === "HighShelfQ";
 
@@ -102,14 +106,14 @@ export function shelfQToS(q: number, gain: number): number {
  *   the biquad at Fc · 10^(|gain| / (80 S)) (LS) or Fc / 10^(…) (HS), deriving
  *   S from the Q when that's what it has. LSC/HSC, and an LS/HS with neither,
  *   centre on Fc itself.
- * Any other type keeps its Fc, and its Q or else [defaultQ]. Null for a slope
+ * Any other type keeps its Fc, and its Q or else [unstatedQ]. Null for a slope
  * with no real equivalent Q, which is no usable filter. Mirrors
  * `Filter::apo_biquad` in model.rs; the two are pinned to the same numbers.
  */
 export function apoBiquad(f: CurveFilter): { freq: number; q: number } | null {
   // APO takes a Q or slope of 0 as none given.
   const given = f.q || null;
-  if (!SHELF_KINDS.has(f.kind)) return { freq: f.freq, q: given ?? defaultQ(f.kind) };
+  if (!SHELF_KINDS.has(f.kind)) return { freq: f.freq, q: given ?? unstatedQ(f.kind) };
   const gain = f.gain ?? 0;
   const slope = (kindHasSlope(f.kind) && f.slope) || null;
   let s: number;
@@ -253,10 +257,10 @@ export interface ParsedConfigEq {
 
 /** The Q a Q type is seeded with when its line has none: for a shelf the one
  *  Equalizer APO runs (S = [DEFAULT_SHELF_S] at its gain), so writing it out
- *  leaves the sound as it was; otherwise [defaultQ]. */
+ *  leaves the sound as it was; otherwise [unstatedQ]. */
 function missingQ(kind: FilterKind, gain: number): number {
   const shelf = SHELF_KINDS.has(kind) ? shelfSToQ(DEFAULT_SHELF_S, gain) : null;
-  return shelf ?? defaultQ(kind);
+  return shelf ?? unstatedQ(kind);
 }
 
 /**
@@ -280,12 +284,15 @@ export function parseConfigEq(cfg: Config): ParsedConfigEq {
       }
     } else if (line.kind === "Filter") {
       const f = line.value;
+      // A notch with a Q of 0 plays like one without. (A peak doesn't play at
+      // all, so its 0 stays.)
+      const q = f.kind === "Notch" ? f.q || null : f.q;
       out.filters.push({
         enabled: f.enabled,
         kind: f.kind,
         freq: f.freq,
         gain: f.gain ?? 0,
-        q: f.q ?? (kindHasQ(f.kind) ? missingQ(f.kind, f.gain ?? 0) : null),
+        q: q ?? (kindHasQ(f.kind) ? missingQ(f.kind, f.gain ?? 0) : null),
         slope: f.slope ?? null,
         channel: f.channel,
       });
