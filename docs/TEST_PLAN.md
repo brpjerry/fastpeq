@@ -114,9 +114,8 @@ paths, not broad coverage.
 > (`.github/workflows/e2e.yml`). The CI job installs `tauri-driver` + a
 > WebView2-matched `msedgedriver`, builds the app with the frontend **embedded**
 > (`tauri build --debug --no-bundle` — a raw `cargo build` loads the dev-server
-> URL), and runs the suite. Local runs need msedgedriver too (see
-> `e2e/README.md`). Once it has a track record, add a `schedule:` (nightly)
-> trigger to the workflow.
+> URL), and runs the suite. It stays manual: run it before each release (see
+> "Releasing" in the main README).
 
 ### Tooling to add
 - `cargo install tauri-driver` (a dev/CI binary, not a `Cargo.toml` dep).
@@ -155,8 +154,7 @@ to manual smoke tests.
   (vitest runs both the node and happy-dom files) — no new job.
 - **Layer 2** becomes its own job (slower, possibly flaky): Windows runner,
   steps to install `msedgedriver` + `cargo install tauri-driver` + build the app
-  + run WDIO. Start it **non-blocking** (or nightly / manual dispatch) until it's
-  proven stable.
+  + run WDIO. It is started by hand before each release.
 
 ---
 
@@ -166,8 +164,8 @@ to manual smoke tests.
 2. ✅ **Phase 2** — the rest of Layer 1 (editor, settings, filtering, knob).
 3. ✅ **Phase 3** — the `FASTPEQ_TEST_DATA_DIR` hook and the Layer 2 smokes
    (launch, apply, bypass round-trip, create, device filter) are implemented and
-   **green on CI**. Optional follow-ups: a nightly `schedule:` trigger; more
-   smokes (save-to-file, rename/delete) as confidence grows.
+   **green on CI**. Optional follow-up: more smokes
+   (save-to-file, rename/delete) as confidence grows.
 
 ## Dependency footprint summary
 - Layer 1: ~4 small npm dev-deps, no binaries, reuses vitest.
