@@ -1176,6 +1176,29 @@ describe("App unsaved changes while Settings or Hotkeys takes the editor's place
   });
 
   // Bugs caught: 0, False positives: 0
+  it("wait on when the editor is left again before its preset was read", async () => {
+    const container = await edited();
+    setAutoPreamp(true); // makes an editor write what it loaded
+    try {
+      await page(container, ".gear");
+      let read = (_: api.Config) => {};
+      vi.mocked(api.getPreset).mockReturnValueOnce(new Promise((done) => (read = done)));
+      await page(container, ".gear");
+      await page(container, ".kbd-btn");
+      vi.mocked(api.applyLive).mockClear();
+      read(peak(2));
+      await new Promise((r) => setTimeout(r));
+      expect(api.applyLive).not.toHaveBeenCalled();
+
+      await page(container, ".kbd-btn");
+      await waitFor(() => expect(gain(container)?.value).toBe("5"));
+      expect(save(container).disabled).toBe(false);
+    } finally {
+      setAutoPreamp(false);
+    }
+  });
+
+  // Bugs caught: 0, False positives: 0
   it("stay with their preset when the presets folder changes", async () => {
     const container = await edited();
     await page(container, ".gear");
@@ -1193,6 +1216,20 @@ describe("App unsaved changes while Settings or Hotkeys takes the editor's place
     await page(container, ".gear");
     await waitFor(() => expect(gain(container)?.value).toBe("5"));
     expect(save(container).disabled).toBe(false);
+
+    // One where it can't be edited here: they wait, and are back with the next.
+    await page(container, ".gear");
+    await folder(["Sennheiser HD600"], 3);
+    const sections = ["Device: Speakers", "Device: Headphones"].map(
+      (value) => ({ kind: "Raw", value }) as const,
+    );
+    vi.mocked(api.getPreset).mockResolvedValueOnce({ lines: [...sections, ...peak(4).lines] });
+    await page(container, ".gear");
+    await waitFor(() => expect(gain(container)?.value).toBe("4"));
+    expect(save(container).disabled).toBe(true);
+    await page(container, ".gear");
+    await page(container, ".gear");
+    await waitFor(() => expect(gain(container)?.value).toBe("5"));
 
     // One without it, then another with it: nothing is left to put on that one.
     await page(container, ".gear");

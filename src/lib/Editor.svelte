@@ -173,6 +173,7 @@
   let rawLines = $state<string[]>([]); // preserved verbatim (comments, Device:, etc.)
   let err = $state("");
   let loading = $state(true);
+  let gone = false; // another page took this editor's place
   // The preset has parts the editor can't write back (see isSectioned): it is
   // shown, but nothing here goes live or gets saved.
   let readOnly = $state(false);
@@ -509,6 +510,7 @@
     hadPreamp = false;
     try {
       const cfg = await api.getPreset(presetName);
+      if (gone) return; // the draft is for the editor that comes next
       loadError = ""; // only now: trying again must not unlock an empty editor
       readOnly = isSectioned(cfg);
       const parsed = parseConfigEq(cfg); // shared with the A/B-compare ghost
@@ -524,10 +526,11 @@
       tagBaseKey = tag ? eqKey() : "";
       savedConfig = cfg; // the loaded file is the "saved" baseline (B) to compare against
       resetHistory(); // start a fresh undo history at the loaded state
-      const kept = draft;
-      draft = null;
-      if (kept?.name === presetName && kept.reloadToken === reloadToken && !readOnly) {
-        resumeDraft(kept);
+      if (draft?.name !== presetName || draft.reloadToken !== reloadToken) {
+        draft = null;
+      } else if (!readOnly) {
+        resumeDraft(draft);
+        draft = null;
       }
     } catch (e) {
       loadError = String(e);
@@ -930,7 +933,7 @@
   // offload-selection refresh, the tone-change re-apply, and App (when a bypass
   // ends, which held all of these back), so their guards can't drift apart.
   export function reassertLive() {
-    if (loading || comparing || locked) return;
+    if (gone || loading || comparing || locked) return;
     if (!effectiveAuto && !offloadActive) return;
     api.applyLive(buildConfig(false), deviceStage, false, true).catch((e) => (err = String(e)));
   }
@@ -1130,6 +1133,7 @@
   }
 
   onDestroy(() => {
+    gone = true;
     applyThrottle.cancel();
     if (commitLock) clearTimeout(commitLock);
   });
