@@ -294,7 +294,9 @@
 
   /** Load a preset into the live config, which also ends a bypass. */
   async function applyPreset(name: string) {
-    await api.applyPreset(name);
+    const applying = api.applyPreset(name);
+    editor?.holdWhile(applying); // nothing of the preset shown may land on top
+    await applying;
     isBypassed = false;
   }
 
@@ -386,16 +388,23 @@
       const picked = await openDialog({ directory: true, title: "Choose preset storage folder" });
       if (!picked || Array.isArray(picked)) return;
       await api.setPresetsDir(picked);
-      await reload();
+      await reloadFolder();
       flash("Preset folder changed");
     });
 
   const resetPresetsDir = () =>
     guard(async () => {
       await api.resetPresetsDir();
-      await reload();
+      await reloadFolder();
       flash("Using the default preset folder");
     });
+
+  // What plays stays. A preset in the new folder that only has the same name isn't
+  // the one that plays, nor the one the unsaved changes were made to.
+  async function reloadFolder() {
+    await reload();
+    if (draft?.name !== active) draft = null;
+  }
 
   // Toggle: bypass drops the filters (keeping the preamp); toggling again
   // restores the preset that was active when you bypassed. The backend owns the
@@ -427,6 +436,8 @@
   const remove = (name: string) =>
     guard(async () => {
       const category = categories[name] ?? null;
+      const shown = selected === name;
+      const unsaved = shown ? (editor?.takeDraft() ?? null) : null;
       const receipt = await api.deletePreset(name);
       if (selected === name) selected = null;
       await reload();
@@ -434,7 +445,7 @@
         showToast(
           {
             text: `Deleted “${name}”`,
-            action: { label: "Undo", run: () => undoDelete(name, receipt, category) },
+            action: { label: "Undo", run: () => undoDelete(name, receipt, category, shown, unsaved) },
             onExpire: () => clearPresetView(name),
           },
           8000,
@@ -446,13 +457,25 @@
       }
     });
 
-  // Undo brings back the preset with its variants, then its category.
-  const undoDelete = (name: string, receipt: api.DeleteReceipt, category: string | null) =>
+  // Undo brings back the preset with its variants, then its category. What plays
+  // stays: this preset is only that if it was, and nothing else was chosen since.
+  // The editor shows it again if it did, with the changes that weren't saved, unless
+  // that would drop the changes made to another preset since.
+  const undoDelete = (
+    name: string,
+    receipt: api.DeleteReceipt,
+    category: string | null,
+    shown: boolean,
+    unsaved: EditorDraft | null,
+  ) =>
     guard(async () => {
       await api.restorePreset(name, receipt);
       if (category !== null) await api.setCategory(name, category);
+      if (shown && !editor?.unsavedConfig()) {
+        draft = unsaved && { ...unsaved, reloadToken: editorReloadToken };
+        selected = name;
+      }
       await reload();
-      selected = name; // bring the resurrected preset back into the editor
       flash(`Restored “${name}”`);
     });
 
@@ -671,7 +694,11 @@
       renamePresetView(from, to);
       if (expandedPresets.delete(from)) expandedPresets.add(to); // its list stays open
       renameHotkeyPreset(from, to); // bindings key off the name — keep them pointed at it
-      if (selected === from) selected = to;
+      if (draft?.name === from) draft = { ...draft, name: to };
+      if (selected === from) {
+        editor?.follow(to);
+        selected = to;
+      }
       await reload();
       flash(`Renamed to “${to}”`);
     });
@@ -851,6 +878,7 @@
         subtitle={editorSubtitle}
         {tone}
         bypassed={isBypassed}
+        playing={active === selected}
         apoState={status?.output_state ?? "unknown"}
         apoOutput={status?.output_name ?? null}
         {forceAutoPreamp}

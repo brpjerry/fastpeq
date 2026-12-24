@@ -463,6 +463,7 @@ describe("editor tooling: compare, undo/redo, auto preamp", () => {
 describe("sub-presets (pad / tip variants)", () => {
   before(showAll);
 
+  // Bugs caught: 0, False positives: 1
   it("creates a pad variant of the selected preset and switches to it", async () => {
     // The create button's label follows the selected preset's device type.
     await apply("Vocal"); // iem
@@ -494,19 +495,19 @@ describe("sub-presets (pad / tip variants)", () => {
     await (await $(".create-actions .primary")).click();
 
     // Both the seeded Default and the new variant exist, the new one is
-    // selected (the sidecar is the last thing written), and the preset file
-    // mirrors it (a copy of what it had).
+    // selected, and the preset file mirrors it. The unsaved edit went into the
+    // new pads, which is the last thing written.
     await browser.waitUntil(
       () =>
         variantExists("BassBoost", "Default") &&
         variantExists("BassBoost", "Dekoni") &&
-        readVariants().BassBoost?.selected === "Dekoni",
-      { timeout: 10000, timeoutMsg: "variant files / selection were not written" },
+        readVariants().BassBoost?.selected === "Dekoni" &&
+        readVariant("BassBoost", "Dekoni").includes("HSC") &&
+        readPreset("BassBoost") === readVariant("BassBoost", "Dekoni"),
+      { timeout: 10000, timeoutMsg: "variant files / selection / edit were not written" },
     );
-    expect(readPreset("BassBoost")).toBe(readVariant("BassBoost", "Dekoni"));
     expect(readPreset("BassBoost")).toContain("Fc 60 Hz"); // BassBoost's own filters
-    // The unsaved edit went into the new pads; Default kept what was saved.
-    expect(readVariant("BassBoost", "Dekoni")).toContain("HSC");
+    // Default kept what was saved.
     expect(readVariant("BassBoost", "Default")).not.toContain("HSC");
     await browser.waitUntil(async () => (await (await $(SAVE)).getText()).trim() === "Saved", {
       timeout: 10000,

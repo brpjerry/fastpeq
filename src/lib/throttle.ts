@@ -16,8 +16,9 @@ export interface TrailingThrottle {
   flush(): void;
   /** Run the pending trailing call now, if there is one. */
   settle(): void;
-  /** Drop any pending trailing call without running it. */
-  cancel(): void;
+  /** Drop any pending trailing call without running it. Returns whether there was
+   *  one. */
+  cancel(): boolean;
 }
 
 export interface Debounce {
@@ -69,8 +70,10 @@ export function createTrailingThrottle(fn: () => void, ms: number): TrailingThro
       if (timer !== null) fire();
     },
     cancel() {
-      if (timer !== null) clearTimeout(timer);
+      if (timer === null) return false;
+      clearTimeout(timer);
       timer = null;
+      return true;
     },
   };
 }

@@ -705,6 +705,19 @@ impl Manager {
         }
     }
 
+    /// Note in the live `config.txt` that its EQ is `preset`'s, or no preset's.
+    /// Nothing else in the file changes.
+    pub fn stamp_live(&self, preset: Option<&str>) -> io::Result<()> {
+        let live = self.current_config()?;
+        if provenance::name(&live).as_deref() == preset {
+            return Ok(());
+        }
+        self.write_live(&match preset {
+            Some(name) => provenance::set(&live, name),
+            None => provenance::strip(&live),
+        })
+    }
+
     /// Save the current live config as a named preset (e.g. for migration). The
     /// global tone overlay is stripped first so it never gets baked into a preset.
     pub fn capture_current(&self, name: &str) -> io::Result<()> {

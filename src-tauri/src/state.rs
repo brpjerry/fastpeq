@@ -627,16 +627,49 @@ impl AppState {
             settings.presets_dir = dir.as_ref().map(|d| d.to_string_lossy().into_owned());
         })?;
         let dir = dir.unwrap_or_else(|| self.default_presets_dir());
+        let before = self.manager();
+        {
+            let mut inner = self.inner.lock().unwrap();
+            // A new folder doesn't change what is playing (or bypassed), so what we
+            // know about that carries over.
+            *inner = Inner {
+                bypassed: inner.bypassed,
+                restore: inner.restore.take(),
+                last_full: inner.last_full.take(),
+                live_written: inner.live_written,
+                ..build_inner(&self.data_dir, dir)
+            };
+        }
+        // A preset there that only has the name of the one that plays doesn't play.
+        let after = self.manager();
+        self.restamp(|playing| {
+            playing.filter(|name| {
+                after.load_preset(name).map_or(true, |preset| {
+                    before.load_preset(name).is_ok_and(|was| was == preset)
+                })
+            })
+        })
+    }
+
+    /// Change which preset the EQ that plays is said to be from, wherever that is
+    /// noted: in `config.txt`, and in what a device or a bypass has us keep aside.
+    fn restamp(&self, change: impl Fn(Option<String>) -> Option<String>) -> Result<(), String> {
+        let manager = self.manager();
+        let live = manager.current_config().map_err(|e| e.to_string())?;
+        manager
+            .stamp_live(change(provenance::name(&live)).as_deref())
+            .map_err(|e| e.to_string())?;
         let mut inner = self.inner.lock().unwrap();
-        // A new folder doesn't change what is playing (or bypassed), so what we
-        // know about that carries over.
-        *inner = Inner {
-            bypassed: inner.bypassed,
-            restore: inner.restore.take(),
-            last_full: inner.last_full.take(),
-            live_written: inner.live_written,
-            ..build_inner(&self.data_dir, dir)
-        };
+        let Inner {
+            restore, last_full, ..
+        } = &mut *inner;
+        for full in [restore, last_full].into_iter().flatten() {
+            full.config = match change(provenance::name(&full.config)) {
+                Some(name) => provenance::set(&full.config, &name),
+                None => provenance::strip(&full.config),
+            };
+        }
+        inner.active = Active::Unknown;
         Ok(())
     }
 
@@ -791,16 +824,8 @@ impl AppState {
             // the software config and (if offloaded) the device.
             let live = manager.base_config().map_err(|e| e.to_string())?;
             let last_full = self.inner.lock().unwrap().last_full.clone();
-            let mut full = match (last_full, provenance::name(&live)) {
-                // `live` is only the software remainder, but it has the stamp,
-                // which a live edit's full EQ lacks.
-                (Some(full), Some(name)) => FullEq {
-                    config: provenance::set(&full.config, &name),
-                    ..full
-                },
-                (Some(full), None) => full,
-                (None, _) => live.clone().into(),
-            };
+            // With a device, `live` is only the software remainder.
+            let mut full = last_full.unwrap_or_else(|| live.clone().into());
             // Flatten the device's bands, if there is one, then drop the filters in
             // software. Both keep their preamp.
             if let Some(pregain) = self.clear_hardware_eq(true) {
@@ -826,12 +851,20 @@ impl AppState {
         Ok(())
     }
 
+    /// Save what plays as a new preset, which is then the one that plays.
     pub fn capture(&self, name: &str) -> Result<(), String> {
-        self.manager()
-            .capture_current(name)
-            .map_err(|e| e.to_string())?;
-        self.invalidate_active(); // the captured preset may now match the live config
-        Ok(())
+        let manager = self.manager();
+        if self.is_bypassed() {
+            return manager.capture_current(name).map_err(|e| e.to_string());
+        }
+        // With a device, `config.txt` has only the software remainder.
+        let last_full = self.inner.lock().unwrap().last_full.clone();
+        match last_full {
+            Some(full) => manager.save_preset(name, &full.for_software()),
+            None => manager.capture_current(name),
+        }
+        .map_err(|e| e.to_string())?;
+        self.restamp(|_| Some(name.to_string()))
     }
 
     /// Delete a preset. Returns the undo handles for the frontend's toast, which
@@ -849,8 +882,12 @@ impl AppState {
         self.manager()
             .rename_preset(from, to)
             .map_err(|e| e.to_string())?;
-        self.invalidate_active(); // the active preset's name may have changed
-        Ok(())
+        self.restamp(|playing| match playing {
+            Some(name) if name == from => Some(to.to_string()),
+            // What plays is of a deleted preset, whose name this one has now.
+            Some(name) if name == to => None,
+            playing => playing,
+        })
     }
 
     /// Undo a preset delete: its exact file and its variants come back.
@@ -920,34 +957,35 @@ impl AppState {
     /// preset is a separate, explicit action. No tray refresh — it's called
     /// rapidly while dragging, so the tone is taken from the cache (no sidecar read).
     ///
-    /// An edit ends a bypass. `reassert` marks a write that isn't one: the editor
-    /// bringing the EQ of the preset it names up to date (a derived preamp, the end
-    /// of an A/B compare). While bypassed, that is the EQ which comes back later.
+    /// It is `preset`'s from here on, whatever played before, and a bypass ends.
+    /// `reassert` marks a write that isn't an edit: the editor bringing the EQ of
+    /// `preset` up to date (a derived preamp, the end of an A/B compare). That never
+    /// changes which preset plays, as the editor may be showing another one. While
+    /// bypassed, it goes into the EQ which comes back later.
     ///
     /// `device` comes with an edit made for software and a device together. The
     /// device may be gone by now, or go later: software then gets the EQ with its
     /// whole preamp.
     pub fn apply_config(
         &self,
+        preset: &str,
         config: &Config,
         device: Option<DeviceStage>,
         commit: bool,
-        reassert: Option<&str>,
+        reassert: bool,
     ) -> Result<(), String> {
-        if let Some(preset) = reassert
-            && self.is_bypassed()
-        {
-            self.update_bypassed(preset, config, device);
-            return Ok(());
+        if reassert {
+            if self.is_bypassed() {
+                self.update_bypassed(preset, config, device);
+                return Ok(());
+            }
+            let live = self.manager().current_config().map_err(|e| e.to_string())?;
+            if provenance::name(&live).as_deref() != Some(preset) {
+                return Ok(());
+            }
         }
-        // A live edit carries the active preset's stamp over from config.txt, but
-        // bypass took it out of there.
-        let restore = self.inner.lock().unwrap().restore.clone();
         let full = FullEq {
-            config: match restore.and_then(|full| provenance::name(&full.config)) {
-                Some(name) => provenance::set(config, &name),
-                None => config.clone(),
-            },
+            config: provenance::set(config, preset),
             device,
         };
         // `commit` flashes the device (persist). Used by the editor to latch a live
@@ -1595,7 +1633,7 @@ mod tests {
         pushes.lock().unwrap().last().cloned().unwrap().bands
     }
 
-    /// A preamp and `gains.len()` peaks — an EQ no preset file holds.
+    /// A preamp and `gains.len()` peaks: an edit of `HD 600` that no file holds.
     fn unsaved_eq(gains: &[f64]) -> Config {
         let mut lines = vec![Line::Preamp {
             gain: -6.0,
@@ -1607,7 +1645,7 @@ mod tests {
                 .enumerate()
                 .map(|(i, &gain)| Line::Filter(Filter::peak(100.0 * (i + 1) as f64, gain, 1.0))),
         );
-        Config { lines }
+        provenance::set(&Config { lines }, "HD 600")
     }
 
     fn live_filters(state: &AppState) -> usize {
@@ -1622,7 +1660,9 @@ mod tests {
         let (session, _) = device();
         state.engage_device(session);
         let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
-        state.apply_config(&eq, None, false, None).unwrap();
+        state
+            .apply_config("HD 600", &eq, None, false, false)
+            .unwrap();
         state.toggle_bypass().unwrap();
 
         // Offload is off now, so the session closes and software takes over.
@@ -1642,7 +1682,9 @@ mod tests {
         let dir = TempDir::new("engage");
         let state = app(&dir, OffloadMode::FirstX);
         let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
-        state.apply_config(&eq, None, false, None).unwrap();
+        state
+            .apply_config("HD 600", &eq, None, false, false)
+            .unwrap();
         state.toggle_bypass().unwrap();
 
         let (session, pushes) = device();
@@ -1694,7 +1736,7 @@ mod tests {
         let live = || state.manager().current_config().unwrap();
         let edit = |gains: &[f64]| {
             state
-                .apply_config(&unsaved_eq(gains), None, false, None)
+                .apply_config("HD 600", &unsaved_eq(gains), None, false, false)
                 .unwrap();
         };
         let close_session = || state.hardware.lock().unwrap().take().unwrap().stop();
@@ -1728,7 +1770,7 @@ mod tests {
         state.save_config("HD 600", &unsaved_eq(&[1.0])).unwrap();
         state.apply("HD 600").unwrap();
         state
-            .apply_config(&unsaved_eq(&[4.0, 5.0]), None, false, None)
+            .apply_config("HD 600", &unsaved_eq(&[4.0, 5.0]), None, false, false)
             .unwrap();
 
         let gains = |bands: Vec<HwBand>| bands.iter().map(|b| b.gain).collect::<Vec<_>>();
@@ -1773,7 +1815,9 @@ mod tests {
             state.engage_device(device().0);
             let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
             let (edit, stage) = split_edit(&eq);
-            state.apply_config(&edit, stage, false, None).unwrap();
+            state
+                .apply_config("HD 600", &edit, stage, false, false)
+                .unwrap();
             let live = || state.manager().base_config().unwrap();
             assert_eq!(live().preamp(), Some(-1.5));
             // Nothing the device stays engaged through may lose track of the rest.
@@ -1805,7 +1849,9 @@ mod tests {
         let state = app(&dir, OffloadMode::FirstX);
         let eq = unsaved_eq(&[3.0, 4.0]);
         let (edit, stage) = split_edit(&eq);
-        state.apply_config(&edit, stage, false, None).unwrap();
+        state
+            .apply_config("HD 600", &edit, stage, false, false)
+            .unwrap();
         assert_eq!(state.manager().base_config().unwrap(), eq);
     }
 
@@ -1836,7 +1882,9 @@ mod tests {
             for edit in [false, true] {
                 if edit {
                     let (edit, stage) = split_edit(&unsaved_eq(&[3.0, 4.0, 5.0]));
-                    state.apply_config(&edit, stage, false, None).unwrap();
+                    state
+                        .apply_config("HD 600", &edit, stage, false, false)
+                        .unwrap();
                 }
                 let eq = total_preamp(&state, &pushes);
                 assert!(pushes.lock().unwrap().last().unwrap().pregain < -2.9);
@@ -1866,14 +1914,16 @@ mod tests {
             state.apply("HD 600").unwrap();
             let mut audition = unsaved_eq(&[1.0]);
             offload::set_master_preamp(&mut audition, -9.0);
-            state.apply_config(&audition, None, false, None).unwrap();
+            state
+                .apply_config("HD 600", &audition, None, false, false)
+                .unwrap();
             state.toggle_bypass().unwrap();
 
             let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
             let (edit, stage) = split_edit(&eq);
             let reassert = |preset| {
                 state
-                    .apply_config(&edit, stage, false, Some(preset))
+                    .apply_config(preset, &edit, stage, false, true)
                     .unwrap();
             };
             // Another preset in the editor has no say in it.
@@ -1887,7 +1937,7 @@ mod tests {
             assert_eq!(live_filters(&state), 0);
             state.toggle_bypass().unwrap();
             let full = state.full_eq().unwrap();
-            assert_eq!(provenance::strip(&full.for_software()), eq);
+            assert_eq!(full.for_software(), eq);
             assert_eq!(live_filters(&state), if on_device { 1 } else { 3 });
             assert_eq!(state.active().as_deref(), Some("HD 600"));
         }
@@ -1903,7 +1953,9 @@ mod tests {
             let state = app(&dir, OffloadMode::FirstX);
             let (session, broken) = breakable_device();
             state.engage_device(session);
-            state.apply_config(&edit, stage, false, None).unwrap();
+            state
+                .apply_config("HD 600", &edit, stage, false, false)
+                .unwrap();
             let hw = state.hardware.lock().unwrap();
             let session = hw.as_ref().unwrap();
             assert!(session.settle(SETTLE_TIMEOUT).unwrap());
@@ -1939,7 +1991,9 @@ mod tests {
             state.engage_device(device().0);
             let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
             let (edit, stage) = split_edit(&eq);
-            state.apply_config(&edit, stage, false, None).unwrap();
+            state
+                .apply_config("HD 600", &edit, stage, false, false)
+                .unwrap();
             if bypassed {
                 state.toggle_bypass().unwrap();
             }
@@ -2027,11 +2081,13 @@ mod tests {
     fn bypass_a_compare_and_leave_it(state: &AppState) {
         let mut saved = unsaved_eq(&[-3.0, -4.0, 5.0]);
         offload::set_master_preamp(&mut saved, -9.0);
-        state.apply_config(&saved, None, false, None).unwrap();
+        state
+            .apply_config("HD 600", &saved, None, false, false)
+            .unwrap();
         state.toggle_bypass().unwrap();
         let (edit, stage) = split_edit(&unsaved_eq(&[3.0, 4.0, 5.0]));
         state
-            .apply_config(&edit, stage, false, Some("HD 600"))
+            .apply_config("HD 600", &edit, stage, false, true)
             .unwrap();
     }
 
@@ -2043,7 +2099,9 @@ mod tests {
         type Step = fn(&AppState);
         let edit: Step = |state| {
             let (edit, stage) = split_edit(&unsaved_eq(&[3.0, 4.0, 5.0]));
-            state.apply_config(&edit, stage, false, None).unwrap();
+            state
+                .apply_config("HD 600", &edit, stage, false, false)
+                .unwrap();
         };
         let bypass: Step = |state| state.toggle_bypass().unwrap();
         let offload_off: Step = |state| {
@@ -2123,6 +2181,7 @@ mod tests {
         assert!(!state.is_bypassed());
         settle(&state);
         assert_eq!(ear.lock().unwrap().bands, 2);
+        state.clear_hardware_session(); // it reads files that go now
     }
 
     // Bugs caught: 0, False positives: 0
@@ -2162,12 +2221,18 @@ mod tests {
 
             let (edit, stage) = split_edit(&unsaved_eq(&[3.0, 4.0, 5.0]));
             ear.lock().unwrap().busy = true;
-            assert!(state.apply_config(&edit, stage, false, None).is_err());
+            assert!(
+                state
+                    .apply_config("HD 600", &edit, stage, false, false)
+                    .is_err()
+            );
             assert!(state.is_bypassed());
             ear.lock().unwrap().busy = false;
             settle(&state);
             assert_eq!(flashed(), commit_to_apply);
-            state.apply_config(&edit, stage, false, None).unwrap();
+            state
+                .apply_config("HD 600", &edit, stage, false, false)
+                .unwrap();
             assert!(!state.is_bypassed());
             assert_eq!(ear.lock().unwrap().bands, 2);
             // A flash that is due is written at the end at the latest.
@@ -2185,11 +2250,15 @@ mod tests {
         let (session, pushes) = device_with(true);
         state.engage_device(session);
         let (edit, stage) = split_edit(&unsaved_eq(&[3.0, 4.0, 5.0]));
-        state.apply_config(&edit, stage, true, None).unwrap();
+        state
+            .apply_config("HD 600", &edit, stage, true, false)
+            .unwrap();
         state.toggle_bypass().unwrap();
         settle(&state);
         assert!(pushes.lock().unwrap().last().unwrap().bands.is_empty());
-        state.apply_config(&edit, stage, false, None).unwrap();
+        state
+            .apply_config("HD 600", &edit, stage, false, false)
+            .unwrap();
         settle(&state);
         let last = pushes.lock().unwrap().last().cloned().unwrap();
         assert_eq!((last.bands.len(), last.commit), (2, true));
@@ -2205,20 +2274,29 @@ mod tests {
         state.engage_device(start(false, move || Ok(Box::new(device))));
         let (edit, stage) = split_edit(&unsaved_eq(&[3.0, 4.0, 5.0]));
         ear.lock().unwrap().busy = true;
-        state.apply_config(&edit, stage, false, None).unwrap();
+        state
+            .apply_config("HD 600", &edit, stage, false, false)
+            .unwrap();
         state.toggle_bypass().unwrap();
 
         // Louder in software, with the pregain the device was sent already.
         let mut louder = edit.clone();
         offload::set_master_preamp(&mut louder, 0.0);
-        assert!(state.apply_config(&louder, stage, false, None).is_err());
+        assert!(
+            state
+                .apply_config("HD 600", &louder, stage, false, false)
+                .is_err()
+        );
         assert!(state.is_bypassed());
         let live = || state.manager().current_config().unwrap().preamp();
         assert_eq!(live(), Some(-1.5));
 
         ear.lock().unwrap().busy = false;
-        state.apply_config(&louder, stage, false, None).unwrap();
+        state
+            .apply_config("HD 600", &louder, stage, false, false)
+            .unwrap();
         assert_eq!(live(), Some(0.0));
+        state.clear_hardware_session(); // it reads files that go now
     }
 
     /// Run `step` while `config.txt` can't be written.
@@ -2244,7 +2322,9 @@ mod tests {
         let (session, pushes) = device();
         state.engage_device(session);
         let (edit, stage) = split_edit(&unsaved_eq(&[-3.0, -4.0, -5.0]));
-        state.apply_config(&edit, stage, false, None).unwrap();
+        state
+            .apply_config("HD 600", &edit, stage, false, false)
+            .unwrap();
         state.toggle_bypass().unwrap();
         // The cuts need no pregain, so the end of the bypass moves all of the
         // preamp to software.
@@ -2296,7 +2376,9 @@ mod tests {
             pregain: 0.0, // enough for the two cuts
             total_preamp: -6.0,
         };
-        state.apply_config(&eq, Some(stage), false, None).unwrap();
+        state
+            .apply_config("HD 600", &eq, Some(stage), false, false)
+            .unwrap();
         state.toggle_bypass().unwrap();
         state.set_offload_mode(OffloadMode::HardwareOnly).unwrap();
         state.toggle_bypass().unwrap();
@@ -2313,7 +2395,9 @@ mod tests {
         let (session, pushes) = device();
         state.engage_device(session);
         let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
-        state.apply_config(&eq, None, false, None).unwrap();
+        state
+            .apply_config("HD 600", &eq, None, false, false)
+            .unwrap();
         state.toggle_bypass().unwrap();
 
         state.set_offload_mode(OffloadMode::MinimizePreamp).unwrap();
@@ -2329,7 +2413,9 @@ mod tests {
         let dir = TempDir::new("tone");
         let state = app(&dir, OffloadMode::ApoOnly);
         let eq = unsaved_eq(&[3.0]);
-        state.apply_config(&eq, None, false, None).unwrap();
+        state
+            .apply_config("HD 600", &eq, None, false, false)
+            .unwrap();
         state.toggle_bypass().unwrap();
 
         let tone = Tone {
@@ -2354,7 +2440,9 @@ mod tests {
         let (session, _) = device();
         state.engage_device(session);
         let eq = unsaved_eq(&[3.0, 4.0, 5.0]);
-        state.apply_config(&eq, None, false, None).unwrap();
+        state
+            .apply_config("HD 600", &eq, None, false, false)
+            .unwrap();
 
         // Changed first, bypassed after: the bands on the device aren't lost.
         let folder = |name: &str| dir.0.join(name).to_string_lossy().into_owned();
@@ -2370,6 +2458,134 @@ mod tests {
         assert_eq!(live_filters(&state), 1);
     }
 
+    /// The EQ that plays once a bypass has ended, whatever preset it is from.
+    fn plays(state: &AppState) -> Config {
+        let full = {
+            let inner = state.inner.lock().unwrap();
+            inner.restore.clone().or(inner.last_full.clone())
+        };
+        let full = full.unwrap_or_else(|| state.manager().base_config().unwrap().into());
+        provenance::strip(&full.config)
+    }
+
+    /// Run `check` with an unsaved edit of `HD 600` playing: in software, with a
+    /// device, and while either is bypassed.
+    fn with_an_edit_playing(name: &str, check: impl Fn(&AppState, &TempDir)) {
+        for (offload, bypass) in [(false, false), (false, true), (true, false), (true, true)] {
+            let dir = TempDir::new(&format!("{name}-{offload}-{bypass}"));
+            let state = app(&dir, OffloadMode::FirstX);
+            if offload {
+                state.engage_device(device().0);
+            }
+            state.save_config("HD 600", &unsaved_eq(&[1.0])).unwrap();
+            state.apply("HD 600").unwrap();
+            state
+                .apply_config("HD 600", &unsaved_eq(&[2.0, 3.0, 4.0]), None, false, false)
+                .unwrap();
+            if bypass {
+                state.toggle_bypass().unwrap();
+            }
+            check(&state, &dir);
+        }
+    }
+
+    /// The preset that plays, after ending a bypass if there is one.
+    fn playing(state: &AppState) -> Option<String> {
+        if state.is_bypassed() {
+            state.toggle_bypass().unwrap();
+        }
+        state.redetect_active()
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn a_renamed_preset_goes_on_playing() {
+        with_an_edit_playing("rename", |state, _| {
+            let before = plays(state);
+            state.rename("HD 600", "Sennheiser").unwrap();
+            assert_eq!(plays(state), before);
+            assert_eq!(playing(state).as_deref(), Some("Sennheiser"));
+            assert_eq!(plays(state), before);
+        });
+        // The EQ of a deleted preset goes on playing. It isn't that of the next one
+        // to get the name.
+        with_an_edit_playing("rename-onto", |state, _| {
+            state.save_config("Other", &unsaved_eq(&[9.0])).unwrap();
+            state.delete("HD 600").unwrap();
+            state.rename("Other", "HD 600").unwrap();
+            assert_eq!(playing(state), None);
+        });
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn a_new_folder_changes_neither_the_sound_nor_which_preset_it_is() {
+        with_an_edit_playing("folders", |state, dir| {
+            let folder = |name: &str| dir.0.join(name).to_string_lossy().into_owned();
+            let before = plays(state);
+            for (name, gain) in [("copy", 1.0), ("other", 7.0)] {
+                PresetStore::new(dir.0.join(name))
+                    .save("HD 600", &unsaved_eq(&[gain]))
+                    .unwrap();
+            }
+            // The same preset: the folder was moved. Then none of that name.
+            for (name, active) in [("copy", Some("HD 600")), ("empty", None)] {
+                state.set_presets_dir(&folder(name)).unwrap();
+                assert_eq!(plays(state), before);
+                if !state.is_bypassed() {
+                    assert_eq!(state.redetect_active().as_deref(), active, "{name}");
+                }
+            }
+            state.set_presets_dir(&folder("copy")).unwrap();
+            // Another preset that only has the name.
+            state.set_presets_dir(&folder("other")).unwrap();
+            // The editor shows it and works out its preamp.
+            state
+                .apply_config("HD 600", &unsaved_eq(&[7.0]), None, false, true)
+                .unwrap();
+            assert_eq!(plays(state), before);
+            assert_eq!(playing(state), None);
+            assert_eq!(plays(state), before);
+            // Until it is chosen.
+            state.apply("HD 600").unwrap();
+            assert_eq!(playing(state).as_deref(), Some("HD 600"));
+        });
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn only_an_edit_makes_the_preset_in_the_editor_the_one_that_plays() {
+        with_an_edit_playing("shown", |state, _| {
+            state.save_config("Shown", &unsaved_eq(&[8.0])).unwrap();
+            let before = plays(state);
+            state
+                .apply_config("Shown", &unsaved_eq(&[8.0]), None, false, true)
+                .unwrap();
+            assert_eq!(plays(state), before);
+            state
+                .apply_config("Shown", &unsaved_eq(&[8.5]), None, false, false)
+                .unwrap();
+            assert!(!state.is_bypassed());
+            assert_eq!(plays(state), provenance::strip(&unsaved_eq(&[8.5])));
+            assert_eq!(playing(state).as_deref(), Some("Shown"));
+        });
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn a_captured_preset_is_what_plays() {
+        with_an_edit_playing("capture", |state, _| {
+            if state.is_bypassed() {
+                return; // what plays is no EQ
+            }
+            let before = plays(state);
+            state.capture("Captured").unwrap();
+            assert_eq!(state.load_config("Captured").unwrap(), before);
+            assert_eq!(plays(state), before);
+            assert_eq!(playing(state).as_deref(), Some("Captured"));
+        });
+    }
+
     // Bugs caught: 0, False positives: 0
     #[test]
     fn ending_bypass_restores_the_active_preset() {
@@ -2381,7 +2597,7 @@ mod tests {
         state.apply("HD 600").unwrap();
         // An unsaved edit on top: still that preset, before and after.
         state
-            .apply_config(&unsaved_eq(&[2.0, 3.0, 4.0]), None, false, None)
+            .apply_config("HD 600", &unsaved_eq(&[2.0, 3.0, 4.0]), None, false, false)
             .unwrap();
         assert_eq!(state.active().as_deref(), Some("HD 600"));
 
@@ -2395,11 +2611,13 @@ mod tests {
         state.toggle_bypass().unwrap();
         let eq = unsaved_eq(&[5.0, 6.0, 7.0]);
         state
-            .apply_config(&eq, None, false, Some("HD 600"))
+            .apply_config("HD 600", &eq, None, false, true)
             .unwrap();
         assert!(state.is_bypassed());
         assert_eq!(live_filters(&state), 0);
-        state.apply_config(&eq, None, false, None).unwrap();
+        state
+            .apply_config("HD 600", &eq, None, false, false)
+            .unwrap();
         assert!(!state.is_bypassed());
         assert_eq!(live_filters(&state), 1);
         assert_eq!(state.active().as_deref(), Some("HD 600"));

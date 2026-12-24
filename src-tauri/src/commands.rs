@@ -161,23 +161,19 @@ pub fn save_preset(
 /// editor's preamp sliders set it: its pregain, and the preamp the EQ needs
 /// without the device. `null` keeps the automatic pregain (and lets Min. APO
 /// preamp mode recompute the APO preamp). `reassert` marks a write that is no user
-/// edit, with the preset it is for: a bypass goes on, and ends with this EQ.
+/// edit: it does nothing unless `preset` is the one that plays, and a bypass goes on.
 #[tauri::command]
 pub fn apply_live(
     app: AppHandle,
     state: State<'_, AppState>,
+    preset: String,
     config: Config,
     device: Option<DeviceStage>,
-    commit: Option<bool>,
-    reassert: Option<String>,
+    commit: bool,
+    reassert: bool,
 ) -> Result<(), String> {
     let was_bypassed = state.is_bypassed();
-    state.apply_config(
-        &config,
-        device,
-        commit.unwrap_or(false),
-        reassert.as_deref(),
-    )?;
+    state.apply_config(&preset, &config, device, commit, reassert)?;
     // The edit ended the bypass: the tray and the window must stop saying so.
     if was_bypassed && !state.is_bypassed() {
         let _ = tray::refresh(&app);

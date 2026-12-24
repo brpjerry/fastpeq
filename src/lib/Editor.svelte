@@ -17,7 +17,7 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import * as api from "./api";
   import type { Channel, Config, Line } from "./types";
@@ -59,6 +59,7 @@
     onSaved,
     tone = { bass: 0, mid: 0, treble: 0, invert: false, swap: false },
     bypassed = false,
+    playing = true,
     apoState = "unknown",
     apoOutput = null,
     forceAutoPreamp = false,
@@ -85,6 +86,8 @@
     onSaved?: () => void;
     tone?: api.Tone;
     bypassed?: boolean;
+    /** Whether this is the preset that plays. If not, an edit makes it that. */
+    playing?: boolean;
     /** Whether Equalizer APO reaches the *active output* — the backend's background
      * endpoint check. Anything but "active"/"unknown" means software EQ is silent
      * no matter what we write, so the live indicator says so. */
@@ -188,6 +191,8 @@
   let loadError = $state("");
   const locked = $derived(readOnly || loadError !== "");
   const failed = $derived(err !== "" || loadError !== ""); // the red "error" chip
+  // Nothing of any preset plays during a bypass, which has its own chip.
+  const idle = $derived(!playing && !bypassed);
   let dirty = $state(false); // live changes not yet saved to the preset file
   let busy = $state(false);
   let nextId = 0;
@@ -364,7 +369,7 @@
       matchOff = !v;
       if (comparing) {
         const cfg = matchOff ? savedConfig : auditionConfig();
-        if (cfg) api.applyLive(cfg).catch((e) => (err = String(e)));
+        if (cfg) writeLive(cfg);
       } else {
         schedule();
       }
@@ -450,15 +455,50 @@
 
   // Live-apply throttle: at most one write to config.txt per 75 ms while
   // dragging, with a guaranteed trailing write so the final value always lands.
-  const applyThrottle = createTrailingThrottle(() => {
+  const applyThrottle = createTrailingThrottle(
+    () => writeLive(buildConfig(false), { device: deviceStage }),
+    75,
+  );
+
+  // Every live preview goes through here (config.txt only, never the preset file).
+  function writeLive(config: Config, options: api.LiveOptions = {}) {
+    if (holds) {
+      if (options.reassert) heldReassert = true;
+      else heldEdit = true;
+      return;
+    }
     api
-      .applyLive(buildConfig(false), deviceStage) // live preview -> config.txt only
+      .applyLive(config, name, options)
       .then(() => {
+        if (options.reassert) return;
         err = "";
-        onApplied(name); // keep the active highlight on the preset being edited
+        onApplied(name); // an edit makes this the active preset
       })
       .catch((e) => (err = String(e)));
-  }, 75);
+  }
+  // The same EQ with a derived value brought up to date: not an edit.
+  function rewriteLive(commit = false) {
+    writeLive(buildConfig(false), { device: deviceStage, commit, reassert: true });
+  }
+
+  let holds = 0;
+  let heldEdit = false;
+  let heldReassert = false;
+  /** Write nothing while a preset is being applied: it would land on top of that
+   *  one. Should `applying` fail, what is shown here goes on playing. */
+  export async function holdWhile(applying: Promise<unknown>) {
+    holds++;
+    if (applyThrottle.cancel()) heldEdit = true;
+    const failed = await applying.then(
+      () => false,
+      () => true,
+    );
+    await tick(); // by now this is loading, if it is to show that preset
+    if (--holds) return;
+    if (heldEdit && failed) schedule();
+    else if (heldReassert) reassertLive();
+    heldEdit = heldReassert = false;
+  }
 
   // Device-side state (the offloaded bands + pregain) — tells whether a press
   // actually changed what the device runs.
@@ -476,8 +516,7 @@
   function flashDevice() {
     if (!hwCommitToApply || !offloadActive || loading || comparing || locked) return;
     committing = true;
-    // The edit itself already went live, so this has nothing to end a bypass for.
-    api.applyLive(buildConfig(false), deviceStage, true, name).catch((e) => (err = String(e)));
+    rewriteLive(true); // the edit itself already went live
     if (commitLock) clearTimeout(commitLock);
     commitLock = setTimeout(() => (committing = false), hwCommitDelay);
   }
@@ -500,7 +539,9 @@
     };
   });
 
+  let loads = 0;
   async function load(presetName: string) {
+    loads++;
     applyThrottle.cancel(); // an edit of the outgoing preset must not land on this one
     err = "";
     loading = true;
@@ -561,8 +602,16 @@
   // never triggers the change handlers below (no accidental apply).
   $effect(() => {
     void reloadToken;
-    load(name);
+    if (name === renamedTo) renamedTo = null;
+    else load(name);
   });
+
+  let renamedTo: string | null = null;
+  /** The preset is about to be called `to`. That is no other preset to load: go on
+   *  as before, unsaved changes included. */
+  export function follow(to: string) {
+    renamedTo = to;
+  }
 
   // ── Undo / redo ────────────────────────────────────────────────────────────
   const hist = createHistory(restoreSnap, () => comparing);
@@ -700,7 +749,7 @@
     if (comparing) {
       applyThrottle.cancel(); // the last edit must not land on top of it
       const cfg = auditionConfig();
-      if (cfg) api.applyLive(cfg).catch((e) => (err = String(e))); // hear the saved version
+      if (cfg) writeLive(cfg); // hear the saved version
     } else {
       schedule(); // back to the working edit (still matched while armed)
     }
@@ -815,8 +864,10 @@
    *  lights Save, but only reaches the preset file when Save is clicked -
    *  restoring never writes by itself. */
   async function restoreRevision(rev: api.Revision) {
+    const load = loads;
     try {
       const config = await api.getRevision(name, rev.id);
+      if (gone || load !== loads) return; // the editor has moved on
       if (readOnly || isSectioned(config)) {
         histOpen = false;
         err =
@@ -940,7 +991,7 @@
   export function reassertLive() {
     if (gone || loading || comparing || locked) return;
     if (!effectiveAuto && !offloadActive) return;
-    api.applyLive(buildConfig(false), deviceStage, false, name).catch((e) => (err = String(e)));
+    rewriteLive();
   }
 
   // Auto Preamp's master gain has to account for the global tone overlay, but the
@@ -1041,7 +1092,7 @@
       comparing = false;
       matchArmed = false;
       matchOff = false;
-      api.applyLive(buildConfig(false), deviceStage, false, name).catch(() => {});
+      rewriteLive();
     }
     return {
       name,
@@ -1096,9 +1147,7 @@
         tagBaseKey = "";
       }
       // The live preamp was the matched one until now.
-      if (tagIsOld || wasMatched) {
-        api.applyLive(buildConfig(false), deviceStage, false, name).catch((e) => (err = String(e)));
-      }
+      if (tagIsOld || wasMatched) rewriteLive();
     } catch (e) {
       err = String(e);
     } finally {
@@ -1157,25 +1206,29 @@
     class="live"
     class:error={failed}
     class:apo-off={apoBroken && !failed}
-    class:comparing={comparing && !failed && !apoBroken}
-    class:bypassed={bypassed && !failed && !apoBroken && !comparing}
+    class:comparing={comparing && !failed && !apoBroken && !idle}
+    class:bypassed={(idle || (bypassed && !comparing)) && !failed && !apoBroken}
     title={apoBroken && !failed
       ? apoTitle
-      : comparing
-        ? "Hearing the saved version — toggle Compare off to return to your edit"
-        : bypassed
-          ? "Filters are bypassed — preamp kept, EQ off"
-          : "Changes apply to Equalizer APO instantly"}
+      : idle
+        ? "Another EQ is playing — click the preset in the list to play this one, or edit it here"
+        : comparing
+          ? "Hearing the saved version — toggle Compare off to return to your edit"
+          : bypassed
+            ? "Filters are bypassed — preamp kept, EQ off"
+            : "Changes apply to Equalizer APO instantly"}
   >
     {failed
       ? "● error"
       : apoBroken
         ? apoLabel
-        : comparing
-          ? "● saved"
-          : bypassed
-            ? "● bypassed"
-            : "● live"}
+        : idle
+          ? "○ not playing"
+          : comparing
+            ? "● saved"
+            : bypassed
+              ? "● bypassed"
+              : "● live"}
   </span>
   {#if clipping}
     <span
