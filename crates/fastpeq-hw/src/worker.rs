@@ -156,13 +156,19 @@ impl HardwareSession {
         Ok(())
     }
 
-    /// Block until every push so far is on the device, or `timeout` has passed.
-    /// Fails when the connection ended.
-    pub fn settle(&self, timeout: Duration) -> Result<(), String> {
+    /// The pregain as it was last pushed.
+    pub fn pregain(&self) -> f64 {
+        self.pregain.get()
+    }
+
+    /// Block until every push so far is on the device: `true`, or `false` once
+    /// `timeout` has passed. Fails when the connection ended.
+    pub fn settle(&self, timeout: Duration) -> Result<bool, String> {
         let (tx, rx) = channel();
         self.send(Command::Settle(tx))?;
         match rx.recv_timeout(timeout) {
-            Ok(()) | Err(RecvTimeoutError::Timeout) => Ok(()),
+            Ok(()) => Ok(true),
+            Err(RecvTimeoutError::Timeout) => Ok(false),
             Err(RecvTimeoutError::Disconnected) => Err("Hardware worker has stopped".to_string()),
         }
     }

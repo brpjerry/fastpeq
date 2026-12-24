@@ -464,12 +464,17 @@ impl AppState {
         };
         self.leave_device();
         // RAM only, as in `engage_device`: the EQ in its flash is there to be used
-        // without us. Unless offload is off now, or a bypass has emptied that and
-        // left the pregain.
-        let _ = if self.offload_enabled() && !self.is_bypassed() {
-            session.push_live(Vec::new(), 0.0)
+        // without us. Unless offload is off now. A bypass has emptied the flash if
+        // our EQ was on the device, and may have left a pregain there.
+        let flash = if self.is_bypassed() {
+            session.pregain() != 0.0
         } else {
+            !self.offload_enabled()
+        };
+        let _ = if flash {
             session.push_commit(Vec::new(), 0.0)
+        } else {
+            session.push_live(Vec::new(), 0.0)
         };
         session.stop();
     }
@@ -499,18 +504,30 @@ impl AppState {
     /// `last_full` it is there already, from a write since the session was taken.
     fn leave_device(&self) {
         let manager = self.manager();
+        self.undivide_restore();
         let (restore, last_full) = {
-            let mut inner = self.inner.lock().unwrap();
-            // The next device divides the preamp anew.
-            inner.restore = inner.restore.take().map(|f| f.for_software().into());
-            (inner.restore.clone(), inner.last_full.take())
+            let inner = self.inner.lock().unwrap();
+            (inner.restore.clone(), inner.last_full.clone())
         };
-        if let Some(full) = restore {
+        let taken_over = if let Some(full) = restore {
             // Only its preamp: software takes over the headroom, not the filters.
-            let _ = manager.bypass_config(&full.config);
+            manager.bypass_config(&full.config)
         } else if let Some(full) = last_full {
-            let _ = manager.apply_config(&full.for_software(), &self.tone_cache());
+            manager.apply_config(&full.for_software(), &self.tone_cache())
+        } else {
+            Ok(())
+        };
+        // Otherwise it is still the only place that has all of the EQ.
+        if taken_over.is_ok() {
+            self.inner.lock().unwrap().last_full = None;
         }
+    }
+
+    /// The editor's division of the preamp no longer fits (another device, routing
+    /// mode or tone): let the end of the bypass, if there is one, divide it anew.
+    fn undivide_restore(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.restore = inner.restore.take().map(|full| full.for_software().into());
     }
 
     /// Re-run the APO endpoint check against the current default output and cache
@@ -1026,6 +1043,7 @@ impl AppState {
             settings.offload_mode = Some(mode);
         })?;
         *self.offload_mode.lock().unwrap() = mode;
+        self.undivide_restore();
 
         // Force the background reconciler to re-evaluate on/off + device next tick.
         *self.last_sync.lock().unwrap() = None;
@@ -1092,8 +1110,8 @@ impl AppState {
     /// `device_pregain` (dB, `≤ 0`), when `Some`, overrides the auto device pregain
     /// and signals that the caller (the editor's two preamp sliders) owns both
     /// stages: the software master preamp in `full` is used as-is and the mode-3
-    /// auto-recompute can only lower it. `None` keeps the automatic behavior (used
-    /// by the tray/preset/hotkey paths, which have no sliders).
+    /// auto-recompute is skipped. `None` keeps the automatic behavior (used by the
+    /// tray/preset/hotkey paths, which have no sliders).
     fn offload_apply(
         &self,
         full: &Config,
@@ -1102,11 +1120,13 @@ impl AppState {
         device_pregain: Option<f64>,
     ) -> Result<bool, String> {
         let mode = self.offload_mode();
+        let pregain_before;
         let software = {
             let hw = self.hardware.lock().unwrap();
             let Some(session) = hw.as_ref() else {
                 return Ok(false);
             };
+            pregain_before = session.pregain();
             let split = offload::split(full, &session.profile, mode);
             let pregain = device_pregain.unwrap_or(split.hw_pregain);
             let sent = if commit {
@@ -1136,19 +1156,13 @@ impl AppState {
                 // Minimize-preamp mode: set APO's master preamp to the auto-preamp
                 // value over the remaining software bands *and* the tone overlay, so
                 // what's left to APO can't clip while its preamp stays near 0 (the
-                // boosts' headroom is on the device). When the editor supplies an
-                // explicit pregain, its APO slider already set the preamp, but maybe
-                // for another tone than there is by the end of a bypass.
-                if mode == OffloadMode::MinimizePreamp {
-                    let mut preamp = offload::auto_preamp(&sw, &tone);
-                    if device_pregain.is_some() {
-                        // To one decimal, like the editor's.
-                        preamp = (preamp * 10.0).round() / 10.0;
-                        preamp = preamp.min(sw.preamp().unwrap_or(0.0));
-                    }
+                // boosts' headroom is on the device). Skipped when the editor supplies
+                // an explicit pregain — then its APO slider already set the preamp.
+                if mode == OffloadMode::MinimizePreamp && device_pregain.is_none() {
+                    let preamp = offload::auto_preamp(&sw, &tone);
                     offload::set_master_preamp(&mut sw, preamp);
                 }
-                if self.is_bypassed() && !self.lower_device_first(&sw)? {
+                if self.is_bypassed() && !self.lower_device_first(&sw, pregain_before)? {
                     self.clear_hardware_session();
                     return Ok(false);
                 }
@@ -1170,16 +1184,26 @@ impl AppState {
     /// down. So wait for it before `software` goes live, if that raises the preamp
     /// there. Returns whether the device is still there.
     ///
-    /// Only for the end of a bypass: waiting on every write would hold up a drag.
-    fn lower_device_first(&self, software: &Config) -> Result<bool, String> {
+    /// One that takes too long gets its part of the bypass back, `pregain`, and the
+    /// bypass goes on. Only for the end of a bypass: waiting on every write would
+    /// hold up a drag.
+    fn lower_device_first(&self, software: &Config, pregain: f64) -> Result<bool, String> {
         let live = self.manager().current_config().map_err(|e| e.to_string())?;
         if software.preamp().unwrap_or(0.0) <= live.preamp().unwrap_or(0.0) {
             return Ok(true);
         }
         let hw = self.hardware.lock().unwrap();
-        Ok(hw
-            .as_ref()
-            .is_some_and(|s| s.settle(SETTLE_TIMEOUT).is_ok()))
+        let Some(session) = hw.as_ref() else {
+            return Ok(false);
+        };
+        match session.settle(SETTLE_TIMEOUT) {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                let _ = session.push_commit(Vec::new(), pregain);
+                Err("The EQ device takes too long to answer. Still bypassed.".into())
+            }
+            Err(_) => Ok(false),
+        }
     }
 
     /// Take every band off the device without stopping the worker, in its flash too
@@ -1319,6 +1343,7 @@ impl AppState {
             manager.set_tone(tone).map_err(|e| e.to_string())?;
         }
         self.inner.lock().unwrap().tone = *tone;
+        self.undivide_restore();
         Ok(())
     }
 
@@ -1637,6 +1662,7 @@ mod tests {
 
             let (session, pushes) = device_with(commit_to_apply);
             state.engage_device(session);
+            state.release_device();
             assert_eq!(device_bands(&state, &pushes), Vec::new());
             let flashed = pushes.lock().unwrap().iter().any(|push| push.commit);
             assert_eq!(flashed, commit_to_apply);
@@ -1864,9 +1890,10 @@ mod tests {
             let (session, broken) = breakable_device();
             state.engage_device(session);
             state.apply_config(&edit, stage, false, None).unwrap();
-            broken.store(true, Ordering::SeqCst);
             let hw = state.hardware.lock().unwrap();
             let session = hw.as_ref().unwrap();
+            assert!(session.settle(SETTLE_TIMEOUT).unwrap());
+            broken.store(true, Ordering::SeqCst);
             session.push_live(Vec::new(), -9.0).unwrap(); // not what it has
             assert!(session.settle(SETTLE_TIMEOUT).is_err());
             drop(hw);
@@ -1921,11 +1948,23 @@ mod tests {
     /// makes, with software as it is at that moment.
     struct Ear {
         config_file: PathBuf,
+        bands: usize,
         pregain: f64,
         heard: Vec<f64>,
+        /// How long the device takes for a change.
+        delay: std::time::Duration,
     }
 
     impl Ear {
+        fn new(state: &AppState) -> Self {
+            Ear {
+                config_file: state.manager().install().config_file(),
+                bands: 0,
+                pregain: 0.0,
+                heard: Vec::new(),
+                delay: std::time::Duration::from_millis(100),
+            }
+        }
         fn now(&self) -> f64 {
             let software = std::fs::read_to_string(&self.config_file).unwrap();
             fastpeq_core::parse(&software).preamp().unwrap_or(0.0) + self.pregain
@@ -1936,9 +1975,11 @@ mod tests {
     struct ListeningDevice(std::sync::Arc<Mutex<Ear>>);
 
     impl hardware::HardwareEq for ListeningDevice {
-        fn push(&mut self, _: &[HwBand], pregain: f64, _: bool) -> Result<(), String> {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+        fn push(&mut self, bands: &[HwBand], pregain: f64, _: bool) -> Result<(), String> {
+            let delay = self.0.lock().unwrap().delay;
+            std::thread::sleep(delay);
             let mut ear = self.0.lock().unwrap();
+            ear.bands = bands.len();
             for pregain in [ear.pregain, pregain] {
                 ear.pregain = pregain;
                 let total = ear.now();
@@ -1954,6 +1995,19 @@ mod tests {
         }
     }
 
+    /// The saved version of an A/B compare, whose bands need no pregain, then a
+    /// bypass during which the editor goes back to the edit.
+    fn bypass_a_compare_and_leave_it(state: &AppState) {
+        let mut saved = unsaved_eq(&[-3.0, -4.0, 5.0]);
+        offload::set_master_preamp(&mut saved, -9.0);
+        state.apply_config(&saved, None, false, None).unwrap();
+        state.toggle_bypass().unwrap();
+        let (edit, stage) = split_edit(&unsaved_eq(&[3.0, 4.0, 5.0]));
+        state
+            .apply_config(&edit, stage, false, Some("HD 600"))
+            .unwrap();
+    }
+
     /// Software follows a write at once and a device a moment later. In between,
     /// the preamp must not be higher than both before and after.
     // Bugs caught: 0, False positives: 0
@@ -1965,18 +2019,6 @@ mod tests {
             state.apply_config(&edit, stage, false, None).unwrap();
         };
         let bypass: Step = |state| state.toggle_bypass().unwrap();
-        // The saved version of an A/B compare, whose bands need no pregain, then a
-        // bypass during which the editor goes back to the edit.
-        let compare_bypass_leave: Step = |state| {
-            let mut saved = unsaved_eq(&[-3.0, -4.0, 5.0]);
-            offload::set_master_preamp(&mut saved, -9.0);
-            state.apply_config(&saved, None, false, None).unwrap();
-            state.toggle_bypass().unwrap();
-            let (edit, stage) = split_edit(&unsaved_eq(&[3.0, 4.0, 5.0]));
-            state
-                .apply_config(&edit, stage, false, Some("HD 600"))
-                .unwrap();
-        };
         let offload_off: Step = |state| {
             state.set_offload_mode(OffloadMode::ApoOnly).unwrap();
             state.sync_offload();
@@ -1986,7 +2028,7 @@ mod tests {
             ("bypass off", &[edit, bypass], bypass),
             (
                 "bypass off after a compare",
-                &[compare_bypass_leave],
+                &[bypass_a_compare_and_leave_it],
                 bypass,
             ),
             ("offload off", &[edit], offload_off),
@@ -1997,16 +2039,12 @@ mod tests {
             let state = app(&dir, OffloadMode::FirstX);
             state.save_config("HD 600", &unsaved_eq(&[1.0])).unwrap();
             state.apply("HD 600").unwrap();
-            let ear = std::sync::Arc::new(Mutex::new(Ear {
-                config_file: state.manager().install().config_file(),
-                pregain: 0.0,
-                heard: Vec::new(),
-            }));
+            let ear = std::sync::Arc::new(Mutex::new(Ear::new(&state)));
             let device = ListeningDevice(ear.clone());
             state.engage_device(start(false, move || Ok(Box::new(device))));
             let settle = || {
                 if let Some(session) = state.hardware.lock().unwrap().as_ref() {
-                    session.settle(3 * SETTLE_TIMEOUT).unwrap();
+                    assert!(session.settle(3 * SETTLE_TIMEOUT).unwrap());
                 }
             };
             for step in before {
@@ -2029,6 +2067,63 @@ mod tests {
                 "{name}: {from} -> {heard:?} -> {to}"
             );
         }
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn a_bypass_goes_on_when_the_device_takes_too_long_to_end_it() {
+        let dir = TempDir::new("too-long");
+        let state = app(&dir, OffloadMode::FirstX);
+        state.save_config("HD 600", &unsaved_eq(&[1.0])).unwrap();
+        state.apply("HD 600").unwrap();
+        let ear = std::sync::Arc::new(Mutex::new(Ear::new(&state)));
+        let device = ListeningDevice(ear.clone());
+        state.engage_device(start(false, move || Ok(Box::new(device))));
+        let settle = || {
+            let hw = state.hardware.lock().unwrap();
+            assert!(hw.as_ref().unwrap().settle(3 * SETTLE_TIMEOUT).unwrap());
+        };
+        bypass_a_compare_and_leave_it(&state);
+        settle();
+        let bypassed = ear.lock().unwrap().now();
+
+        ear.lock().unwrap().delay = SETTLE_TIMEOUT.mul_f64(1.3);
+        assert!(state.toggle_bypass().is_err());
+        assert!(state.is_bypassed());
+        settle();
+        {
+            let mut ear = ear.lock().unwrap();
+            assert_eq!((ear.now(), ear.bands), (bypassed, 0));
+            assert!(ear.heard.iter().all(|&total| total <= bypassed));
+            ear.delay = std::time::Duration::ZERO;
+        }
+        state.toggle_bypass().unwrap();
+        assert!(!state.is_bypassed());
+        settle();
+        assert_eq!(ear.lock().unwrap().bands, 2);
+    }
+
+    /// The editor divided the preamp for the bands that were on the device then.
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn bypass_ends_with_a_preamp_for_the_mode_there_is_now() {
+        let dir = TempDir::new("mode-end");
+        let state = app(&dir, OffloadMode::FirstX);
+        let (session, pushes) = device();
+        let profile = session.profile.clone();
+        state.engage_device(session);
+        let eq = unsaved_eq(&[-3.0, -4.0, 8.0]);
+        let stage = DeviceStage {
+            pregain: 0.0, // enough for the two cuts
+            total_preamp: -6.0,
+        };
+        state.apply_config(&eq, Some(stage), false, None).unwrap();
+        state.toggle_bypass().unwrap();
+        state.set_offload_mode(OffloadMode::HardwareOnly).unwrap();
+        state.toggle_bypass().unwrap();
+        let split = offload::split(&eq, &profile, OffloadMode::HardwareOnly);
+        assert!(split.hw_pregain < -5.0);
+        assert_eq!(total_preamp(&state, &pushes), split.hw_pregain);
     }
 
     // Bugs caught: 0, False positives: 0

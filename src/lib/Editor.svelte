@@ -118,6 +118,7 @@
   // backend (the source of truth across all selection modes) and refreshed,
   // debounced, whenever the bands or the device change while offload is on.
   let hwBandIdx = $state<Set<number>>(new Set());
+  let hwBandsOn: string | undefined; // the device that is for
   $effect(() => {
     // Track the band shape so a freq/gain/Q/type/enable change re-queries.
     const sig = JSON.stringify(
@@ -127,6 +128,7 @@
     void offloadDevice;
     if (!offloadActive) {
       hwBandIdx = new Set();
+      hwBandsOn = undefined;
       return;
     }
     const cfg = buildConfig(false);
@@ -141,7 +143,10 @@
           // Bail when unchanged: reassigning a new reference re-runs everything
           // downstream, and because `apoPreamp` feeds the config this same effect
           // re-reads, that self-retriggers into a perpetual ~120 ms poll.
-          if (next.size === hwBandIdx.size && [...next].every((i) => hwBandIdx.has(i))) {
+          // Not when the device is a new one: it has only the automatic split yet.
+          const known = hwBandsOn === offloadDevice;
+          hwBandsOn = offloadDevice;
+          if (known && next.size === hwBandIdx.size && [...next].every((i) => hwBandIdx.has(i))) {
             return;
           }
           hwBandIdx = next;

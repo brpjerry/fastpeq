@@ -1199,6 +1199,22 @@ describe("Editor", () => {
   });
 
   // Bugs caught: 0, False positives: 0
+  it("divides the preamp again for another device that takes the same bands", async () => {
+    vi.mocked(api.offloadSelection).mockResolvedValue([0]);
+    const { container, rerender } = renderEditor(cfg(-6, [[100, 6, 1]]), {
+      offloadActive: true,
+      offloadDevice: "one",
+    });
+    await waitFor(() => expect(container.querySelector(".status.hw")).toBeTruthy());
+    await rerender({ offloadDevice: "two" }); // also loads the preset again
+    vi.mocked(api.applyLive).mockClear();
+    vi.mocked(api.offloadSelection).mockClear();
+    await waitFor(() => expect(api.offloadSelection).toHaveBeenCalled());
+    await waitFor(() => expect(api.applyLive).toHaveBeenCalled());
+    expect(vi.mocked(api.applyLive).mock.calls[0][1]).toEqual({ pregain: -6, totalPreamp: -6 });
+  });
+
+  // Bugs caught: 0, False positives: 0
   it("marks its own re-applies, so that they never end a bypass like an edit does", async () => {
     setAutoPreamp(true);
     vi.mocked(api.applyLive).mockClear();
