@@ -98,18 +98,23 @@ export interface DeviceStage {
    *  the device goes away. */
   totalPreamp: number;
 }
-/** Live preview. `device` is the hardware device's part when offload is active;
- *  `null` keeps the automatic pregain. `commit` flashes the
- *  device (persist) — the editor uses it, debounced, to latch a live edit on a
- *  commit-to-apply device; ordinary live writes leave it false. A user edit ends
- *  a bypass; `reassert` marks a write that isn't one, with the preset it is for:
- *  a bypass goes on, and ends with this EQ if it was that preset's. */
+/** Live preview of an edit of `preset`, which is then the one that plays; a bypass
+ *  ends. `device` is the hardware device's part when offload is active; `null`
+ *  keeps the automatic pregain. `commit` flashes the device (persist): the editor
+ *  uses it, debounced, to latch a live edit on a commit-to-apply device; ordinary
+ *  live writes leave it false. `reassert` marks a write that isn't an edit: it does
+ *  nothing unless `preset` is the one that plays, and a bypass goes on, to end with
+ *  this EQ. */
 export const applyLive = (
   config: Config,
-  device: DeviceStage | null = null,
-  commit = false,
-  reassert: string | null = null,
-) => invoke<void>("apply_live", { config, device, commit, reassert });
+  preset: string,
+  { device = null, commit = false, reassert = false }: LiveOptions = {},
+) => invoke<void>("apply_live", { preset, config, device, commit, reassert });
+export interface LiveOptions {
+  device?: DeviceStage | null;
+  commit?: boolean;
+  reassert?: boolean;
+}
 
 export const getTone = () => invoke<Tone>("get_tone");
 export const setTone = (tone: Tone) => invoke<void>("set_tone", { tone });

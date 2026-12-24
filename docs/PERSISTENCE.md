@@ -153,8 +153,11 @@ Copy: L=R R=L                  ← polarity/swap routing, when enabled
 - **Provenance stamp** ([provenance.rs](../crates/fastpeq-core/src/provenance.rs)):
   `# fastpeq:preset=<name>`, an APO-ignored comment recording which preset
   produced the config. Authoritative — the named preset is the active one for as
-  long as it exists, whatever the EQ below says. An unsaved edit keeps the stamp
-  and bypass strips it. A config without a stamp has no active preset.
+  long as it exists, whatever the EQ below says. An edit stamps the preset it was
+  made in, and bypass strips the stamp. A config without a stamp has no active
+  preset. The stamp follows a rename and names a preset captured from what plays.
+  It goes away when a new preset folder has another preset of that name: the EQ
+  plays on, and the editor shows that preset as not playing.
 - **Tone overlay** ([tone.rs](../crates/fastpeq-core/src/tone.rs)): fenced by
   sentinel comments so it can be stripped and recomposed without disturbing
   the base EQ; `strip(compose(base, tone)) == base` holds even with L/R swap.

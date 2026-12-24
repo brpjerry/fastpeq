@@ -1096,8 +1096,8 @@ describe("Editor", () => {
         | undefined;
     /** The last live write as the backend gets it. */
     const lastArgs = () => {
-      const [config, device] = vi.mocked(api.applyLive).mock.calls.at(-1)!;
-      return JSON.parse(JSON.stringify({ config, device })) as {
+      const [config, , options] = vi.mocked(api.applyLive).mock.calls.at(-1)!;
+      return JSON.parse(JSON.stringify({ config, device: options?.device })) as {
         config: Config;
         device: api.DeviceStage | null;
       };
@@ -1211,7 +1211,10 @@ describe("Editor", () => {
     vi.mocked(api.offloadSelection).mockClear();
     await waitFor(() => expect(api.offloadSelection).toHaveBeenCalled());
     await waitFor(() => expect(api.applyLive).toHaveBeenCalled());
-    expect(vi.mocked(api.applyLive).mock.calls[0][1]).toEqual({ pregain: -6, totalPreamp: -6 });
+    expect(vi.mocked(api.applyLive).mock.calls[0][2]?.device).toEqual({
+      pregain: -6,
+      totalPreamp: -6,
+    });
   });
 
   // Bugs caught: 0, False positives: 0
@@ -1223,12 +1226,12 @@ describe("Editor", () => {
       await waitFor(() => expect(bandCount(container)).toBe(1));
       await rerender({ tone: { ...FLAT_TONE, bass: 6 } });
       await waitFor(() => expect(api.applyLive).toHaveBeenCalledTimes(2)); // load, tone
-      const marks = () => vi.mocked(api.applyLive).mock.calls.map((c) => c[3] ?? null);
-      expect(marks()).toEqual(["Test", "Test"]);
+      const marks = () => vi.mocked(api.applyLive).mock.calls.map((c) => !!c[2]?.reassert);
+      expect(marks()).toEqual([true, true]);
 
       const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
       await fireEvent.input(gain, { target: { value: "3" } });
-      await waitFor(() => expect(marks()).toEqual(["Test", "Test", null]));
+      await waitFor(() => expect(marks()).toEqual([true, true, false]));
     } finally {
       setAutoPreamp(false);
     }
