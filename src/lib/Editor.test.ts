@@ -449,7 +449,7 @@ describe("Editor", () => {
         expect(api.applyLive).not.toHaveBeenCalled();
         expect(container.querySelector(".panel .err")).toBeTruthy();
 
-        let read = (_: Config) => {};
+        let read!: (config: Config) => void;
         vi.mocked(api.getPreset).mockReturnValueOnce(new Promise((done) => (read = done)));
         await fireEvent.click(getByText("Try again"));
         expect(add(container).disabled).toBe(true); // it takes a moment

@@ -750,8 +750,7 @@
     </div>
     <div class="settings">
       <button
-        class="kbd-btn"
-        class:on={showHotkeys}
+        class={["kbd-btn", { on: showHotkeys }]}
         onclick={() => togglePage("hotkeys")}
         aria-label={showHotkeys ? "Back to presets" : "Hotkeys"}
         title={showHotkeys ? "Back to presets" : "Hotkeys"}
@@ -769,8 +768,7 @@
         {/if}
       </button>
       <button
-        class="gear"
-        class:on={showSettings}
+        class={["gear", { on: showSettings }]}
         onclick={() => togglePage("settings")}
         aria-label={showSettings ? "Back to presets" : "Settings"}
         title={showSettings ? "Back to presets" : "Settings"}

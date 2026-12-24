@@ -54,7 +54,7 @@
 
 <FloatingMenu class="ts-menu" {open} {anchor} onDismiss={() => (open = false)} ignore={btn}>
   {#each visibleTypes as t}
-    <button class="menu-item ts-item" class:sel={t.value === value} type="button" onclick={() => pick(t.value)}>
+    <button class={["menu-item ts-item", { sel: t.value === value }]} type="button" onclick={() => pick(t.value)}>
       <span class="tok">{t.token}</span> — {t.label}
     </button>
   {/each}

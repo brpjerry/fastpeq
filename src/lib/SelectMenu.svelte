@@ -60,7 +60,7 @@
 
 <FloatingMenu class="sm-menu" {open} {anchor} onDismiss={() => (open = false)} ignore={btn}>
   {#each options as o (o.value)}
-    <button class="menu-item sm-item" class:sel={o.value === value} type="button" onclick={() => pick(o.value)}>
+    <button class={["menu-item sm-item", { sel: o.value === value }]} type="button" onclick={() => pick(o.value)}>
       {o.label}
     </button>
   {/each}

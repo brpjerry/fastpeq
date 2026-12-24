@@ -67,13 +67,13 @@
 
 <div class="bands-head">
   <div class="seg view-seg" role="group" aria-label="Channel filter list">
-    <button class:sel={view === "both"} onclick={() => (view = "both")} title="Filters applied to both channels">
+    <button class={{ sel: view === "both" }} onclick={() => (view = "both")} title="Filters applied to both channels">
       {label("L+R", counts.both)}
     </button>
-    <button class:sel={view === "left"} onclick={() => (view = "left")} title="Left-channel-only filters">
+    <button class={{ sel: view === "left" }} onclick={() => (view = "left")} title="Left-channel-only filters">
       {label("L", counts.left)}
     </button>
-    <button class:sel={view === "right"} onclick={() => (view = "right")} title="Right-channel-only filters">
+    <button class={{ sel: view === "right" }} onclick={() => (view = "right")} title="Right-channel-only filters">
       {label("R", counts.right)}
     </button>
   </div>

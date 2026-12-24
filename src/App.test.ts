@@ -1181,7 +1181,7 @@ describe("App unsaved changes while Settings or Hotkeys takes the editor's place
     setAutoPreamp(true); // makes an editor write what it loaded
     try {
       await page(container, ".gear");
-      let read = (_: api.Config) => {};
+      let read!: (config: api.Config) => void;
       vi.mocked(api.getPreset).mockReturnValueOnce(new Promise((done) => (read = done)));
       await page(container, ".gear");
       await page(container, ".kbd-btn");
