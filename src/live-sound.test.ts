@@ -25,6 +25,8 @@ const { be } = vi.hoisted(() => {
     queue: Promise.resolve() as Promise<unknown>,
     /** Commands that take a while, and hold up those after them. */
     slow: {} as Record<string, Promise<void> | undefined>,
+    /** What another program holds: the preset files, or `config.txt`. */
+    locked: null as "presets" | "config" | null,
     changed: () => {},
 
     get files() {
@@ -136,7 +138,14 @@ vi.mock("./lib/api", () => {
       invert: false,
       swap: false,
     })),
-    getPreset: command("getPreset", (name: string) => be.files[name]),
+    getPreset: command("getPreset", (name: string) => {
+      if (be.locked === "presets") throw new Error("locked");
+      return be.files[name];
+    }),
+    captureCurrent: command("captureCurrent", (name: string) => {
+      be.files[name] = JSON.parse(JSON.stringify(be.live.config));
+      if (be.locked !== "config") be.live.preset = name;
+    }),
     applyPreset: command("applyPreset", (name: string) => be.apply(name)),
     applyLive: (config: Config, preset: string, options: LiveOptions = {}) => {
       const sent = JSON.parse(JSON.stringify(config));
@@ -243,6 +252,7 @@ async function open(files: Record<string, Config>) {
   be.folders = { one: files };
   be.folder = "one";
   be.slow = {};
+  be.locked = null;
   be.apply(Object.keys(files)[0]);
   window = render(App).container;
   await settle();
@@ -420,6 +430,41 @@ describe.each([false, true])("with Auto Preamp %s", (auto) => {
     expect(plays()).toEqual(shows());
     expect(chip()).toBe("● live");
   });
+
+  // Bugs caught: 0, False positives: 0
+  it.each([2, -6])("a new folder that can't be read at first (gain there: %s)", async (gain) => {
+    await open({ A: cfg(2, -8) });
+    be.folders.two = { A: cfg(gain, -8) };
+    await edit(5);
+    await click(find(".gear"));
+    be.locked = "presets";
+    await click(button("Change folder"));
+    await click(find(".gear"));
+    expect(chip()).toBe("● error");
+    be.locked = null;
+    await click(button("Try again"));
+    // The unsaved changes were made to the preset with a gain of 2.
+    expect(shows().gain).toBe(gain === 2 ? 5 : gain);
+    expect(plays().gain).toBe(5);
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it.each([null, "config"] as const)(
+    "saving what plays as a preset (locked: %s)",
+    async (locked) => {
+      await open({ A: cfg(2, -8) });
+      await edit(5);
+      be.locked = locked;
+      await click(button("+ New preset"));
+      const input = find<HTMLInputElement>(".create input");
+      await fireEvent.input(input, { target: { value: "B" } });
+      await click(button("Save current"));
+      expect(shown()).toBe("B");
+      expect(shows().gain).toBe(5);
+      expect(plays().gain).toBe(5);
+      expect(chip()).toBe(locked ? "○ not playing" : "● live");
+    },
+  );
 
   // Bugs caught: 0, False positives: 0
   it("an old version that is slow to load does not play over the next preset", async () => {

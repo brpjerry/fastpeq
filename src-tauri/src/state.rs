@@ -623,13 +623,21 @@ impl AppState {
     }
 
     /// Persist the presets-dir choice (`None` = the default) and rebuild the
-    /// manager on it. Should anything fail, the current folder stays.
+    /// manager on it. Persist-first, like [`set_offload_mode`](Self::set_offload_mode):
+    /// a failed settings write leaves the running state untouched.
     fn update_presets_dir(&self, dir: Option<PathBuf>) -> Result<(), String> {
-        let path = dir.clone().unwrap_or_else(|| self.default_presets_dir());
+        let mut other = dir.as_ref().map(|d| d.to_string_lossy().into_owned());
+        let mut swap = || {
+            update_settings(&self.data_dir, |settings| {
+                std::mem::swap(&mut settings.presets_dir, &mut other);
+            })
+        };
+        swap()?;
+        let path = dir.unwrap_or_else(|| self.default_presets_dir());
         let (before, after) = (self.manager(), PresetStore::new(&path));
         let loaded = self.inner.lock().unwrap().loaded.clone();
         // A preset there that only has the name of the one that plays doesn't play.
-        self.restamp(|playing| {
+        let stamped = self.restamp(|playing| {
             playing.filter(|name| match after.load(name) {
                 Ok(preset) => {
                     let was = before.load_preset(name).ok();
@@ -637,10 +645,11 @@ impl AppState {
                 }
                 Err(e) => e.kind() == std::io::ErrorKind::NotFound,
             })
-        })?;
-        update_settings(&self.data_dir, |settings| {
-            settings.presets_dir = dir.as_ref().map(|d| d.to_string_lossy().into_owned());
-        })?;
+        });
+        if stamped.is_err() {
+            let _ = swap(); // the current folder stays
+            return stamped;
+        }
         let mut inner = self.inner.lock().unwrap();
         // A new folder doesn't change what is playing (or bypassed), so what we
         // know about that carries over.
@@ -649,6 +658,7 @@ impl AppState {
             restore: inner.restore.take(),
             last_full: inner.last_full.take(),
             live_written: inner.live_written,
+            loaded,
             ..build_inner(&self.data_dir, path)
         };
         Ok(())
@@ -2547,15 +2557,15 @@ mod tests {
                     .save("HD 600", &unsaved_eq(&[gain]))
                     .unwrap();
             }
-            // The same preset: the folder was moved. Then none of that name.
-            for (name, active) in [("copy", Some("HD 600")), ("empty", None)] {
+            // The same preset, then none of that name, and the same one again.
+            let same = Some("HD 600");
+            for (name, active) in [("copy", same), ("empty", None), ("copy", same)] {
                 state.set_presets_dir(&folder(name)).unwrap();
                 assert_eq!(plays(state), before);
                 if !state.is_bypassed() {
                     assert_eq!(state.redetect_active().as_deref(), active, "{name}");
                 }
             }
-            state.set_presets_dir(&folder("copy")).unwrap();
             // Another preset that only has the name.
             state.set_presets_dir(&folder("other")).unwrap();
             // The editor shows it and works out its preamp.
@@ -2593,7 +2603,7 @@ mod tests {
         }
     }
 
-    // A directory in a file's place stands in for a locked file in the next two.
+    // A directory in a file's place stands in for a locked file in the next three.
 
     // Bugs caught: 0, False positives: 0
     #[test]
@@ -2621,6 +2631,24 @@ mod tests {
             assert!(state.set_presets_dir(&new).is_err());
             assert_eq!(state.presets_dir(), folder);
             assert_eq!(state.list_presets().unwrap(), ["Sennheiser"]);
+            let settings: Settings = read_json(&settings_path(&dir.0)).unwrap();
+            assert_eq!(settings.presets_dir, None);
+        });
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn a_folder_that_cannot_be_saved_as_the_choice_changes_nothing() {
+        with_an_edit_playing("locked-choice", |state, dir| {
+            let new = dir.0.join("new");
+            PresetStore::new(&new)
+                .save("HD 600", &unsaved_eq(&[7.0]))
+                .unwrap();
+            let settings = settings_path(&dir.0);
+            let _ = std::fs::remove_file(&settings);
+            std::fs::create_dir(&settings).unwrap();
+            assert!(state.set_presets_dir(&new.to_string_lossy()).is_err());
+            assert_eq!(playing(state).as_deref(), Some("HD 600"));
         });
     }
 

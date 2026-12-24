@@ -402,10 +402,8 @@
   // What plays stays. A preset in the new folder that only has the same name isn't
   // the one the unsaved changes were made to.
   async function reloadFolder() {
+    if (draft) draft = { ...draft, newFolder: true };
     await reload();
-    if (!draft) return;
-    const there = await api.getPreset(draft.name).catch(() => null);
-    if (JSON.stringify(there) !== JSON.stringify(draft?.saved)) draft = null;
   }
 
   // Toggle: bypass drops the filters (keeping the preamp); toggling again
@@ -676,7 +674,6 @@
       }
       await api.captureCurrent(name);
       await reload();
-      active = name;
       selected = name;
       flash(`Saved current config as “${name}”`);
     });

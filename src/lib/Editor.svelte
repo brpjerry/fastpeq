@@ -6,8 +6,9 @@
     /** The preset they belong to, and the load of it they were made on. */
     name: string;
     reloadToken: number;
-    /** That preset without them. */
+    /** That preset without them. In a new folder, it may be another one. */
     saved: Config | null;
+    newFolder?: boolean;
     history: SavedHistory;
     nextId: number;
     hadPreamp: boolean;
@@ -574,7 +575,11 @@
       tagBaseKey = tag ? eqKey() : "";
       savedConfig = cfg; // the loaded file is the "saved" baseline (B) to compare against
       resetHistory(); // start a fresh undo history at the loaded state
-      if (draft?.name !== presetName || draft.reloadToken !== reloadToken) {
+      if (
+        draft?.name !== presetName ||
+        draft.reloadToken !== reloadToken ||
+        (draft.newFolder && JSON.stringify(draft.saved) !== JSON.stringify(cfg))
+      ) {
         draft = null;
       } else if (!readOnly) {
         resumeDraft(draft);
