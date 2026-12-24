@@ -936,7 +936,7 @@
   // — Auto Preamp or an offload split — so config.txt tracks a recomputed
   // preamp/pregain the user didn't edit. Shared by the on-load apply, the
   // offload-selection refresh, the tone-change re-apply, and App (when a bypass
-  // ends, which held all of these back), so their guards can't drift apart.
+  // ends), so their guards can't drift apart.
   export function reassertLive() {
     if (gone || loading || comparing || locked) return;
     if (!effectiveAuto && !offloadActive) return;

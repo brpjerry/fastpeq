@@ -167,7 +167,7 @@ Copy: L=R R=L                  ← polarity/swap routing, when enabled
   device keeps its pregain too. Bypass lasts until it is toggled off, a preset is
   applied, or a band is edited. A tone, output, offload mode or preset folder
   change in between is saved as usual and takes effect when bypass ends, and so
-  does what the editor does without an edit, such as ending an A/B compare.
+  does what the editor does on its own, such as ending an A/B compare when it closes.
 
 ## WebView localStorage (backup / migration only)
 
