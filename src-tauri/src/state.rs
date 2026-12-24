@@ -636,20 +636,24 @@ impl AppState {
         let path = dir.unwrap_or_else(|| self.default_presets_dir());
         let (before, after) = (self.manager(), PresetStore::new(&path));
         let loaded = self.inner.lock().unwrap().loaded.clone();
+        // Whether the new folder has no other preset of that name.
+        let same = |name: &String| match after.load(name) {
+            Ok(preset) => {
+                let was = before.load_preset(name).ok();
+                was.as_ref().or(loaded.get(name)) == Some(&preset)
+            }
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
         // A preset there that only has the name of the one that plays doesn't play.
-        let stamped = self.restamp(|playing| {
-            playing.filter(|name| match after.load(name) {
-                Ok(preset) => {
-                    let was = before.load_preset(name).ok();
-                    was.as_ref().or(loaded.get(name)) == Some(&preset)
-                }
-                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-            })
-        });
-        if stamped.is_err() {
-            let _ = swap(); // the current folder stays
-            return stamped;
+        if let Err(e) = self.restamp(|playing| playing.filter(same)) {
+            // The current folder stays.
+            return Err(match swap() {
+                Ok(()) => e,
+                Err(settings) => format!("{e}. The next start uses the new folder: {settings}"),
+            });
         }
+        let kept = loaded.iter().filter(|(name, _)| same(name));
+        let loaded = kept.map(|(name, eq)| (name.clone(), eq.clone())).collect();
         let mut inner = self.inner.lock().unwrap();
         // A new folder doesn't change what is playing (or bypassed), so what we
         // know about that carries over.
@@ -2612,6 +2616,12 @@ mod tests {
             let folder = dir.0.join("new");
             std::fs::create_dir_all(folder.join("HD 600.txt")).unwrap();
             state.set_presets_dir(&folder.to_string_lossy()).unwrap();
+            assert_eq!(playing(state), None);
+            // Nor, once an old version of it plays, for the one in the old folder.
+            state
+                .apply_config("HD 600", &unsaved_eq(&[7.0]), None, false, false)
+                .unwrap();
+            state.reset_presets_dir().unwrap();
             assert_eq!(playing(state), None);
         });
     }
