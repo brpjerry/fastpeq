@@ -7,8 +7,8 @@ build, and fails when one of them leaves something other than it should.
 The Release workflow runs this before it publishes. The upgrades start from the
 latest published release, which is downloaded from GitHub.
 
-It installs and removes fastpeq on the machine it runs on, so it refuses to start
-where fastpeq is installed already. It needs an elevated PowerShell 7.
+It is for a machine that is thrown away afterward, and refuses to start where
+fastpeq is or was installed. It needs an elevated PowerShell 7.
 
 .EXAMPLE
 scripts/check-installers.ps1 -Installers release-windows -Version 0.12.0
@@ -32,7 +32,7 @@ function Check([string]$what, [bool]$ok, [string]$detail = '') {
 }
 
 function Find-One([string]$folder, [string]$filter) {
-  $found = @(Get-ChildItem $folder -Filter $filter -File)
+  $found = @(Get-ChildItem -LiteralPath $folder -Filter $filter -File)
   if ($found.Count -ne 1) { throw "Expected one $filter in ${folder}, found $($found.Count)" }
   $found[0].FullName
 }
@@ -90,8 +90,9 @@ function Test-Installed([string]$folder, [string]$expected, [string]$shortcut) {
   $found = (Test-Path $app) ? (Get-Item $app).VersionInfo.ProductVersion : 'no app'
   Check "$expected is in $folder" ($found -eq $expected) $found
   Test-Shortcut 'Start Menu shortcut' $shortcut $app
-  $entries = @(Get-Entries)
-  Check 'Windows lists the app once' ($entries.Count -eq 1) ($entries.DisplayVersion -join ', ')
+  $listed = @(Get-Entries).DisplayVersion -join ', '
+  # The MSI writes 1.2.3-4 as 1.2.3.4.
+  Check "Windows lists $expected, once" ($listed -in $expected, ($expected -replace '-', '.')) $listed
 }
 
 function Test-Removed([string]$folder, [string[]]$shortcuts) {
@@ -101,7 +102,10 @@ function Test-Removed([string]$folder, [string[]]$shortcuts) {
   Check 'Windows does not list the app' ($entries.Count -eq 0) ($entries.DisplayVersion -join ', ')
 }
 
-if (Get-Entries) { throw 'fastpeq is installed on this machine, and this check would remove it' }
+# The setup program leaves its folder in this key, and the MSI would install there.
+if ((Get-Entries) -or (Test-Path 'HKCU:\Software\fastpeq\fastpeq')) {
+  throw 'fastpeq is or was installed on this machine. Run this on a clean one.'
+}
 $work = Join-Path ([IO.Path]::GetTempPath()) "fastpeq-installers-$([guid]::NewGuid())"
 New-Item -ItemType Directory $work | Out-Null
 
@@ -110,7 +114,7 @@ $setup = Find-One $Installers '*-setup.exe'
 $previous = Get-LatestRelease "$work\previous"
 $previousMsi = Find-One "$work\previous" '*.msi'
 $previousSetup = Find-One "$work\previous" '*-setup.exe'
-if ($previous -eq $Version) { throw "$Version is published already, so there is no upgrade to check" }
+if ([semver]$previous -ge [semver]$Version) { throw "$previous is published already, so $Version is no upgrade" }
 
 # --- MSI: installs for the whole machine ---------------------------------------
 
@@ -126,7 +130,7 @@ function Remove-Msi([string]$folder) {
   # Settings left here would move the next install.
   foreach ($hive in 'HKLM', 'HKCU') {
     $values = (Get-Item "${hive}:\Software\fastpeq\fastpeq" -ErrorAction SilentlyContinue)?.GetValueNames()
-    Check "$hive has no values of the MSI left" (-not $values) ($values -join ', ')
+    Check "$hive has no values of the MSI left" ($values.Count -eq 0) ($values -join ', ')
   }
 }
 
@@ -155,6 +159,8 @@ Invoke-Msi 'MSI upgrades' '/i', "`"$msi`""
 Test-Installed $custom $Version $start
 Check 'nothing is in the default folder' (-not (Test-Path $default))
 Check 'the desktop shortcut stays deleted' (-not (Test-Path $desktop))
+$remembered = "$((Get-ItemProperty 'HKLM:\Software\fastpeq\fastpeq' -ErrorAction SilentlyContinue).InstallDir)"
+Check 'the next upgrade will find the folder' ($remembered.TrimEnd('\') -eq $custom) $remembered
 Test-Shortcut 'A taskbar pin' $pin "$custom\fastpeq.exe"
 # See "Vendored WiX template" in the README. The new shortcut is the next pin.
 foreach ($link in $pin, $start) {
