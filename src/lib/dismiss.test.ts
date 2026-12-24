@@ -12,7 +12,7 @@ function setup(opts: { ignore?: HTMLElement } = {}) {
   document.body.append(menu, outside);
   const onDismiss = vi.fn();
   const options = { onDismiss, ignore: opts.ignore };
-  const detach = dismissable(() => options)(menu);
+  const detach = dismissable(() => ({ ...options }))(menu); // a new object each time, as in the app
   return { menu, outside, onDismiss, options, detach };
 }
 
@@ -82,11 +82,16 @@ describe("dismissable", () => {
     expect(onDismiss).not.toHaveBeenCalled();
   });
 
-  it("uses the latest callback", () => {
-    const { outside, options, detach } = setup();
+  // Bugs caught: 0, False positives: 0
+  it("uses the latest callback and trigger", () => {
+    const oldTrigger = document.body.appendChild(document.createElement("button"));
+    const trigger = document.body.appendChild(document.createElement("button"));
+    const { options, detach } = setup({ ignore: oldTrigger });
     const next = vi.fn();
-    options.onDismiss = next;
-    pointerdown(outside);
+    Object.assign(options, { onDismiss: next, ignore: trigger });
+    pointerdown(trigger);
+    expect(next).not.toHaveBeenCalled();
+    pointerdown(oldTrigger);
     expect(next).toHaveBeenCalledTimes(1);
     detach();
   });
