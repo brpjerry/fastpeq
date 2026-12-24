@@ -472,7 +472,7 @@
     if (!hwCommitToApply || !offloadActive || loading || comparing || locked) return;
     committing = true;
     // The edit itself already went live, so this has nothing to end a bypass for.
-    api.applyLive(buildConfig(false), deviceStage, true, true).catch((e) => (err = String(e)));
+    api.applyLive(buildConfig(false), deviceStage, true, name).catch((e) => (err = String(e)));
     if (commitLock) clearTimeout(commitLock);
     commitLock = setTimeout(() => (committing = false), hwCommitDelay);
   }
@@ -693,6 +693,7 @@
     }
     comparing = on;
     if (comparing) {
+      applyThrottle.cancel(); // the last edit must not land on top of it
       const cfg = auditionConfig();
       if (cfg) api.applyLive(cfg).catch((e) => (err = String(e))); // hear the saved version
     } else {
@@ -934,7 +935,7 @@
   export function reassertLive() {
     if (gone || loading || comparing || locked) return;
     if (!effectiveAuto && !offloadActive) return;
-    api.applyLive(buildConfig(false), deviceStage, false, true).catch((e) => (err = String(e)));
+    api.applyLive(buildConfig(false), deviceStage, false, name).catch((e) => (err = String(e)));
   }
 
   // Auto Preamp's master gain has to account for the global tone overlay, but the
@@ -1035,7 +1036,7 @@
       comparing = false;
       matchArmed = false;
       matchOff = false;
-      api.applyLive(buildConfig(false), deviceStage, false, true).catch(() => {});
+      api.applyLive(buildConfig(false), deviceStage, false, name).catch(() => {});
     }
     return {
       name,
@@ -1091,7 +1092,7 @@
       }
       // The live preamp was the matched one until now.
       if (tagIsOld || wasMatched) {
-        api.applyLive(buildConfig(false), deviceStage, false, true).catch((e) => (err = String(e)));
+        api.applyLive(buildConfig(false), deviceStage, false, name).catch((e) => (err = String(e)));
       }
     } catch (e) {
       err = String(e);
