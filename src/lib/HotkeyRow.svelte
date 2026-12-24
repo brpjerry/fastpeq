@@ -80,7 +80,7 @@
   }
 </script>
 
-<li class="hk-row" class:failed class:duplicate class:dragging>
+<li class={["hk-row", { failed, duplicate, dragging }]}>
   <span
     class="drag"
     role="button"
@@ -104,8 +104,7 @@
     minWidth={112}
   />
   <input
-    class="key-input"
-    class:invalid={hotkey.key !== "" && !validKey(hotkey.key)}
+    class={["key-input", { invalid: hotkey.key !== "" && !validKey(hotkey.key) }]}
     maxlength="1"
     placeholder="?"
     value={hotkey.key}

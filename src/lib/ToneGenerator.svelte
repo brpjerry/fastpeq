@@ -73,7 +73,7 @@
 </script>
 
 <div class="gen">
-  <button class="play" class:on={playing} onclick={toggle} title={playing ? "Stop tone" : "Play sine tone"}>
+  <button class={["play", { on: playing }]} onclick={toggle} title={playing ? "Stop tone" : "Play sine tone"}>
     {playing ? "■" : "▶"}
   </button>
   <span class="lbl">Tone</span>

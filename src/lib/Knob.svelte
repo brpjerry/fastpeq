@@ -90,11 +90,10 @@
   }
 </script>
 
-<div class="knob" class:disabled>
+<div class={["knob", { disabled }]}>
   <svg
     viewBox="0 0 80 80"
-    class="dial"
-    class:dragging
+    class={["dial", { dragging }]}
     role="slider"
     tabindex={disabled ? -1 : 0}
     aria-label={label}

@@ -390,13 +390,17 @@
       {/if}
 
       {#each handleBands as band, i (band.id)}
-        {@const hx = xOf(band.freq)}
-        {@const hy = handleY(band)}
+        {const hx = $derived(xOf(band.freq))}
+        {const hy = $derived(handleY(band))}
         <g
-          class="handle"
-          class:off={!band.enabled || mutedIds.has(band.id)}
-          class:dragging={dragId === band.id}
-          class:active={hoveredId === band.id}
+          class={[
+            "handle",
+            {
+              off: !band.enabled || mutedIds.has(band.id),
+              dragging: dragId === band.id,
+              active: hoveredId === band.id,
+            },
+          ]}
           onpointerdown={(e) => onDown(e, band)}
           onpointerenter={() => onHover?.(band.id)}
           onpointerleave={() => onHover?.(null)}

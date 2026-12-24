@@ -71,7 +71,7 @@
   );
 </script>
 
-<div class="osd" class:shown role="status" aria-live="polite">
+<div class={["osd", { shown }]} role="status" aria-live="polite">
   {#if payload}
     <div class="title">{payload.title}</div>
     {#if payload.detail}<div class="detail">{payload.detail}</div>{/if}

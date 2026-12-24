@@ -101,8 +101,7 @@
       <div class="swatches">
         {#each ACCENTS as a}
           <button
-            class="swatch"
-            class:sel={accentId === a.id}
+            class={["swatch", { sel: accentId === a.id }]}
             style="--sw: {a.accent}"
             onclick={() => {
               accentId = a.id;
@@ -120,8 +119,7 @@
       <div class="seg">
         {#each BAND_COUNTS as n}
           <button
-            class="seg-btn"
-            class:sel={bandCount === n}
+            class={["seg-btn", { sel: bandCount === n }]}
             onclick={() => {
               bandCount = n;
               setDefaultBandCount(n);
@@ -134,10 +132,10 @@
       <h3>Filter types</h3>
       <p class="hint">Which filter types the editor's type dropdown offers.</p>
       <div class="seg">
-        <button class="seg-btn" class:sel={getFilterSet() === "basic"} onclick={() => setFilterSet("basic")}>
+        <button class={["seg-btn", { sel: getFilterSet() === "basic" }]} onclick={() => setFilterSet("basic")}>
           Basic · PK, LSC, HSC
         </button>
-        <button class="seg-btn" class:sel={getFilterSet() === "full"} onclick={() => setFilterSet("full")}>
+        <button class={["seg-btn", { sel: getFilterSet() === "full" }]} onclick={() => setFilterSet("full")}>
           All filters
         </button>
       </div>
@@ -254,7 +252,7 @@
       </p>
       <div class="seg">
         {#each TONE_STEPS as s}
-          <button class="seg-btn" class:sel={getToneStep() === s} onclick={() => setToneStep(s)}>
+          <button class={["seg-btn", { sel: getToneStep() === s }]} onclick={() => setToneStep(s)}>
             {s} dB
           </button>
         {/each}

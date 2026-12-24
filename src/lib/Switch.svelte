@@ -22,7 +22,7 @@
   } = $props();
 </script>
 
-<label class="switch" class:compact {title} style:--sw-accent={accent || undefined}>
+<label class={["switch", { compact }]} {title} style:--sw-accent={accent || undefined}>
   <input type="checkbox" {checked} {disabled} onchange={(e) => onChange(e.currentTarget.checked)} />
   <span class="track"><span class="thumb"></span></span>
   {#if label}<span class="sw-label">{label}</span>{/if}

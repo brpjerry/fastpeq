@@ -86,25 +86,24 @@
     type="search"
     placeholder="Search presets…"
     bind:value={query}
-    use:focusInput
+    {@attach focusInput}
     onkeydown={(e) => {
       if (e.key === "Enter" && filtered.length) pick(filtered[0]);
     }}
   />
   {#if usedCats.length || hasUncat}
     <div class="pp-filters">
-      <button class="pp-chip" class:sel={typeFilter === ""} onclick={() => (typeFilter = "")} title="All types">
+      <button class={["pp-chip", { sel: typeFilter === "" }]} onclick={() => (typeFilter = "")} title="All types">
         All
       </button>
       {#each usedCats as c}
-        <button class="pp-chip" class:sel={typeFilter === c} onclick={() => (typeFilter = c)} title={c}>
+        <button class={["pp-chip", { sel: typeFilter === c }]} onclick={() => (typeFilter = c)} title={c}>
           <CategoryIcon category={c} />
         </button>
       {/each}
       {#if hasUncat}
         <button
-          class="pp-chip"
-          class:sel={typeFilter === "__none"}
+          class={["pp-chip", { sel: typeFilter === "__none" }]}
           onclick={() => (typeFilter = "__none")}
           title="Uncategorized"
         >
@@ -115,7 +114,7 @@
   {/if}
   <div class="pp-list">
     {#each filtered as p (p)}
-      <button class="menu-item pp-item" class:sel={p === value} type="button" onclick={() => pick(p)}>
+      <button class={["menu-item pp-item", { sel: p === value }]} type="button" onclick={() => pick(p)}>
         <span class="pp-ico"><CategoryIcon category={categories[p]} /></span>
         <span class="pp-name">{p}</span>
       </button>

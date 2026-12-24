@@ -197,13 +197,12 @@
     <div class="balance-wrap">
       <button
         bind:this={chanBtn}
-        class="chan"
-        class:on={balance !== 0}
+        class={["chan", { on: balance !== 0 }]}
         onclick={() => (showBalance = !showBalance)}
         title="Channel balance">{balanceLabel(balance)}</button
       >
       {#if showBalance}
-        <div class="bal-pop" use:dismissable={{ onDismiss: () => (showBalance = false), ignore: chanBtn }}>
+        <div class="bal-pop" {@attach dismissable(() => ({ onDismiss: () => (showBalance = false), ignore: chanBtn }))}>
           <div class="bal-slider">
             <small>L</small>
             <input

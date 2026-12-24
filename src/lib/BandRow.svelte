@@ -123,18 +123,13 @@
 </script>
 
 <div
-  class="band"
-  class:off={!band.enabled}
-  class:hover={hovered}
-  class:muted
+  class={["band", { off: !band.enabled, hover: hovered, muted }]}
   onmouseenter={() => onHover(true)}
   onmouseleave={() => onHover(false)}
   role="presentation"
 >
   <button
-    class="status"
-    class:hw={status === "HW"}
-    class:silent={muted}
+    class={["status", { hw: status === "HW", silent: muted }]}
     role="switch"
     aria-checked={band.enabled}
     aria-label="Enable band"
@@ -161,7 +156,7 @@
     <small>Hz</small>
   </span>
   {#if kindHasGain(band.kind)}
-    <span class="field gain" class:over={overLimit}>
+    <span class={["field gain", { over: overLimit }]}>
       <input
         type="range"
         min={-gainBound}

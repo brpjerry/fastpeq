@@ -119,8 +119,7 @@
   <div class="seg">
     {#each MODES as m}
       <button
-        class="seg-btn"
-        class:sel={mode === m.id}
+        class={["seg-btn", { sel: mode === m.id }]}
         disabled={busy || (m.needsApo && !apoInstalled)}
         title={m.needsApo && !apoInstalled
           ? "Needs Equalizer APO — this mode runs part of the EQ in software"
@@ -160,7 +159,7 @@
     <p class="hw-list-label">Supported devices detected</p>
     <ul class="hw-list">
       {#each devices as dev (dev.id)}
-        <li class:target={activeId === dev.id}>
+        <li class={{ target: activeId === dev.id }}>
           <div class="hw-info">
             <span class="hw-name">{dev.name}</span>
             <span class="hw-sub">

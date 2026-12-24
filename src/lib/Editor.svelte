@@ -1211,11 +1211,15 @@
 
 {#snippet headActions()}
   <span
-    class="live"
-    class:error={failed}
-    class:apo-off={apoBroken && !failed}
-    class:comparing={comparing && !bypassed && !failed && !apoBroken && !idle}
-    class:bypassed={(idle || bypassed) && !failed && !apoBroken}
+    class={[
+      "live",
+      {
+        error: failed,
+        "apo-off": apoBroken && !failed,
+        comparing: comparing && !bypassed && !failed && !apoBroken && !idle,
+        bypassed: (idle || bypassed) && !failed && !apoBroken,
+      },
+    ]}
     title={apoBroken && !failed
       ? apoTitle
       : idle
@@ -1260,8 +1264,7 @@
   </button>
   <button
     bind:this={histBtn}
-    class="icon-btn hist-btn"
-    class:on={histOpen}
+    class={["icon-btn hist-btn", { on: histOpen }]}
     onclick={toggleHistory}
     title="History — preview and restore earlier versions"
     aria-label="Preset history"
@@ -1272,8 +1275,7 @@
     </svg>
   </button>
   <button
-    class="compare-btn"
-    class:on={comparing}
+    class={["compare-btn", { on: comparing }]}
     onclick={toggleCompare}
     disabled={!canCompare}
     title={canCompare
@@ -1307,14 +1309,14 @@
            active button again to show everything. -->
       <div class="seg engine-seg" role="group" aria-label="Filter by engine">
         <button
-          class:sel={engine === "apo"}
+          class={{ sel: engine === "apo" }}
           onclick={() => (engine = engine === "apo" ? "all" : "apo")}
           title="Show only the bands running in Equalizer APO (click again to show all)"
         >
           APO only
         </button>
         <button
-          class:sel={engine === "hw"}
+          class={{ sel: engine === "hw" }}
           onclick={() => (engine = engine === "hw" ? "all" : "hw")}
           title="Show only the bands running on the hardware device (click again to show all)"
         >
@@ -1385,7 +1387,7 @@
 {/snippet}
 
 {#if !expanded}
-  <section class="panel" class:comparing class:committing>
+  <section class={["panel", { comparing, committing }]}>
     <div class="panel-head">
       <h2 title={subtitle ? `${name} · ${subtitle}` : name}>
         {name}{#if subtitle}<span class="subtitle">&nbsp;· {subtitle}</span>{/if}
@@ -1416,7 +1418,7 @@
 {/if}
 
 {#if expanded}
-  <div class="overlay" class:comparing class:committing>
+  <div class={["overlay", { comparing, committing }]}>
     <div class="overlay-head">
       <h2 title={subtitle ? `${name} · ${subtitle}` : name}>
         {name}{#if subtitle}<span class="subtitle">&nbsp;· {subtitle}</span>{/if}
@@ -1507,7 +1509,7 @@
           maxlength="60"
           placeholder="Name this version"
           bind:value={editingTag.value}
-          use:focusTagInput
+          {@attach focusTagInput}
           onblur={commitTagEdit}
           onkeydown={(e) => {
             if (e.key === "Enter") commitTagEdit();

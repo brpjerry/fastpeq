@@ -287,14 +287,13 @@
         title="Refresh preset list"
         aria-label="Refresh preset list"
       >
-        <svg class:spin={refreshing} viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg class={{ spin: refreshing }} viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12a9 9 0 1 1-2.64-6.36" />
           <path d="M21 3v5h-5" />
         </svg>
       </button>
       <button
-        class="ghost"
-        class:on={isBypassed}
+        class={["ghost", { on: isBypassed }]}
         onclick={onToggleBypass}
         disabled={busy || !status}
         title="Drop the EQ filters (keeps the preamp) — click again to restore"
@@ -321,8 +320,7 @@
     <div class="type-dd">
       <button
         bind:this={typeTriggerEl}
-        class="type-trigger"
-        class:open={!!typeMenu}
+        class={["type-trigger", { open: !!typeMenu }]}
         onclick={toggleTypeMenu}
         disabled={!status}
         aria-haspopup="listbox"
@@ -348,14 +346,14 @@
 
   <ul class="presets">
     {#each filteredPresets as name (name)}
-      {@const open = hasVariants(name) && expanded.has(name)}
-      <li class:active={name === active} class:selected={name === selected}>
+      {const open = $derived(hasVariants(name) && expanded.has(name))}
+      <li class={{ active: name === active, selected: name === selected }}>
         <div class="row">
           {#if renaming === name}
             <input
               class="rename-input"
               bind:value={renameValue}
-              use:focusInput
+              {@attach focusInput}
               onblur={commitRename}
               onkeydown={(e) => {
                 if (e.key === "Enter") commitRename();
@@ -364,10 +362,9 @@
             />
           {:else}
             {#if hasVariants(name)}
-              {@const what = variantNoun(categories[name]) ?? "sub-presets"}
+              {const what = $derived(variantNoun(categories[name]) ?? "sub-presets")}
               <button
-                class="variant-toggle"
-                class:open
+                class={["variant-toggle", { open }]}
                 onclick={() => toggleExpanded(name)}
                 aria-expanded={open}
                 aria-label={`${open ? "Hide" : "Show"} ${name} ${what}`}
@@ -379,8 +376,7 @@
               </button>
             {/if}
             <button
-              class="cat"
-              class:empty={!categories[name]}
+              class={["cat", { empty: !categories[name] }]}
               onclick={() => cycleCategory(name)}
               oncontextmenu={(e) => openCatMenu(e, name)}
               disabled={busy}
@@ -411,17 +407,17 @@
           {/if}
         </div>
         {#if open}
-          {@const vs = variants[name]}
-          {@const noun = variantNoun(categories[name])}
+          {const vs = $derived(variants[name])}
+          {const noun = $derived(variantNoun(categories[name]))}
           <div class="variants" role="group" aria-label={`${name} ${noun ?? "sub-presets"}`}>
             {#each vs.variants as v (v)}
-              {@const sel = v === vs.selected}
+              {const sel = $derived(v === vs.selected)}
               <div class="variant-row">
                 {#if renamingVariant?.name === name && renamingVariant.variant === v}
                   <input
                     class="rename-input variant-rename"
                     bind:value={renameVariantValue}
-                    use:focusInput
+                    {@attach focusInput}
                     onblur={commitRenameVariant}
                     onkeydown={(e) => {
                       if (e.key === "Enter") commitRenameVariant();
@@ -430,8 +426,7 @@
                   />
                 {:else}
                   <button
-                    class="variant-item"
-                    class:sel
+                    class={["variant-item", { sel }]}
                     aria-current={sel}
                     onclick={() => onPickVariant(name, v)}
                     disabled={busy}
@@ -476,12 +471,12 @@
   </ul>
 
   {#if creating}
-    {@const parentCategory = categories[selected ?? ""]}
-    <div class="create" class:variant={creating === "variant"}>
+    {const parentCategory = $derived(categories[selected ?? ""])}
+    <div class={["create", { variant: creating === "variant" }]}>
       <input
         placeholder={creating === "variant" ? variantPlaceholder(parentCategory) : "New preset name"}
         bind:value={newName}
-        use:focusInput
+        {@attach focusInput}
         onkeydown={(e) => {
           if (e.key === "Enter") submitDefault();
           else if (e.key === "Escape") cancelCreate();
@@ -545,7 +540,7 @@
 </section>
 
 {#if catMenu}
-  {@const menu = catMenu}
+  {const menu = $derived(catMenu)}
   <FloatingMenu
     class="cat-menu"
     open={true}
@@ -554,14 +549,13 @@
     zIndex={81}
     maxHeight="70vh"
   >
-    <button class="menu-item cat-menu-item" class:sel={!categories[menu.name]} onclick={() => pickCategory(menu.name, null)}>
+    <button class={["menu-item cat-menu-item", { sel: !categories[menu.name] }]} onclick={() => pickCategory(menu.name, null)}>
       <span class="cat-menu-icon"><CategoryIcon category={undefined} /></span>
       Uncategorized
     </button>
     {#each selectableCategories as c}
       <button
-        class="menu-item cat-menu-item"
-        class:sel={categories[menu.name] === c.value}
+        class={["menu-item cat-menu-item", { sel: categories[menu.name] === c.value }]}
         onclick={() => pickCategory(menu.name, c.value)}
       >
         <span class="cat-menu-icon"><CategoryIcon category={c.value} /></span>
@@ -581,18 +575,18 @@
   zIndex={81}
   maxHeight="70vh"
 >
-  <button class="menu-item cat-menu-item" class:sel={typeFilter === ""} onclick={() => pickType("")}>
+  <button class={["menu-item cat-menu-item", { sel: typeFilter === "" }]} onclick={() => pickType("")}>
     <span class="cat-menu-icon"><svg class="type-all-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18M6 12h12M10 19h4" /></svg></span>
     All types
   </button>
   {#each usedCategories as c}
-    <button class="menu-item cat-menu-item" class:sel={typeFilter === c.value} onclick={() => pickType(c.value)}>
+    <button class={["menu-item cat-menu-item", { sel: typeFilter === c.value }]} onclick={() => pickType(c.value)}>
       <span class="cat-menu-icon"><CategoryIcon category={c.value} /></span>
       {c.label}
     </button>
   {/each}
   {#if hasUncategorized}
-    <button class="menu-item cat-menu-item" class:sel={typeFilter === CATEGORY_NONE} onclick={() => pickType(CATEGORY_NONE)}>
+    <button class={["menu-item cat-menu-item", { sel: typeFilter === CATEGORY_NONE }]} onclick={() => pickType(CATEGORY_NONE)}>
       <span class="cat-menu-icon"><CategoryIcon category={undefined} /></span>
       Uncategorized
     </button>

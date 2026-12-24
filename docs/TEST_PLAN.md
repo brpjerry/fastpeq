@@ -59,7 +59,7 @@ active preset, status) with a builder so each test sets up its own scenario.
 - Stub `AudioContext` for `ToneGenerator` (happy-dom has no Web Audio).
 
 ### What to test (priority order — risk- and regression-driven)
-1. ✅ **Popovers / dropdowns + the `dismissable` action** *(highest value — this
+1. ✅ **Popovers / dropdowns + the `dismissable` attachment** *(highest value — this
    is where the dropdown bug lived)*: `dismissable` (9 cases incl. outside
    `pointerdown`, `Escape`, scroll, resize, the `ignore` trigger), `TypeSelect`
    (open/select/no-op/dismiss), the device-type filter and category right-click
