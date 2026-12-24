@@ -205,6 +205,12 @@ They drive the real app and take several minutes, so they only run when started
 by hand. Neither CI nor the release workflow runs them or checks that they ran.
 See [`e2e/README.md`](e2e/README.md).
 
+The release workflow does check the installers before it creates the draft: it
+installs the MSI and the setup program on a clean Windows machine, upgrades the
+latest published release with them, and removes them again. If any of that fails,
+there is no draft. The check is
+[`scripts/check-installers.ps1`](scripts/check-installers.ps1).
+
 ### Vendored WiX template
 
 `src-tauri/main.wxs` is a copy of tauri-bundler's stock MSI template with one
