@@ -102,12 +102,13 @@ export interface DeviceStage {
  *  `null` keeps the automatic pregain. `commit` flashes the
  *  device (persist) — the editor uses it, debounced, to latch a live edit on a
  *  commit-to-apply device; ordinary live writes leave it false. A user edit ends
- *  a bypass; `reassert` marks a write that isn't one, which bypass ignores. */
+ *  a bypass; `reassert` marks a write that isn't one, with the preset it is for:
+ *  a bypass goes on, and ends with this EQ if it was that preset's. */
 export const applyLive = (
   config: Config,
   device: DeviceStage | null = null,
   commit = false,
-  reassert = false,
+  reassert: string | null = null,
 ) => invoke<void>("apply_live", { config, device, commit, reassert });
 
 export const getTone = () => invoke<Tone>("get_tone");

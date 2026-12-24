@@ -13,6 +13,7 @@
 
 use super::{DetectedDevice, HardwareEq, open};
 use fastpeq_core::{HardwareProfile, HwBand};
+use std::cell::Cell;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -52,6 +53,8 @@ enum Command {
         pregain: f64,
         commit: bool,
     },
+    /// Answer once every push before this one is on the device.
+    Settle(Sender<()>),
     Stop,
 }
 
@@ -72,6 +75,8 @@ pub struct HardwareSession {
     pub descriptor: DetectedDevice,
     pub profile: HardwareProfile,
     tx: Sender<Command>,
+    /// The pregain of the last push.
+    pregain: Cell<f64>,
     status: Arc<Mutex<RuntimeStatus>>,
     join: Option<JoinHandle<()>>,
 }
@@ -117,6 +122,7 @@ impl HardwareSession {
             descriptor,
             profile,
             tx,
+            pregain: Cell::new(0.0),
             status,
             join,
         }
@@ -124,23 +130,55 @@ impl HardwareSession {
 
     /// Queue a volatile (RAM) push — coalesced and throttled.
     pub fn push_live(&self, bands: Vec<HwBand>, pregain: f64) -> Result<(), String> {
-        self.send(Command::Push {
-            bands,
-            pregain,
-            commit: false,
-        })
+        self.push(bands, pregain, false)
     }
 
     /// Queue a push that also saves to the device's flash.
     pub fn push_commit(&self, bands: Vec<HwBand>, pregain: f64) -> Result<(), String> {
+        self.push(bands, pregain, true)
+    }
+
+    /// Queue a push that takes every band off the device, to its flash too with
+    /// `commit`. The pregain stays as it was last pushed, and is returned.
+    pub fn push_flat(&self, commit: bool) -> Result<f64, String> {
+        let pregain = self.pregain.get();
+        self.push(Vec::new(), pregain, commit)?;
+        Ok(pregain)
+    }
+
+    fn push(&self, bands: Vec<HwBand>, pregain: f64, commit: bool) -> Result<(), String> {
         self.send(Command::Push {
             bands,
             pregain,
-            commit: true,
-        })
+            commit,
+        })?;
+        self.pregain.set(pregain);
+        Ok(())
+    }
+
+    /// The pregain as it was last pushed.
+    pub fn pregain(&self) -> f64 {
+        self.pregain.get()
+    }
+
+    /// Block until every push so far is on the device: `true`, or `false` once
+    /// `timeout` has passed. Fails when the connection ended.
+    pub fn settle(&self, timeout: Duration) -> Result<bool, String> {
+        let (tx, rx) = channel();
+        self.send(Command::Settle(tx))?;
+        match rx.recv_timeout(timeout) {
+            Ok(()) => Ok(true),
+            Err(RecvTimeoutError::Timeout) => Ok(false),
+            Err(RecvTimeoutError::Disconnected) => Err("Hardware worker has stopped".to_string()),
+        }
     }
 
     fn send(&self, cmd: Command) -> Result<(), String> {
+        // An error ends the worker, but its thread can take a moment to get there:
+        // it still takes commands then, and does nothing with them.
+        if let Some(error) = self.status().error {
+            return Err(error);
+        }
         self.tx
             .send(cmd)
             .map_err(|_| "Hardware worker has stopped".to_string())
@@ -251,6 +289,8 @@ fn run_loop(
     let mut flashed: Option<(Vec<HwBand>, f64)> = None;
     // When a debounced flash falls due; `None` = no flash owed.
     let mut flash_due: Option<Instant> = None;
+    // Who waits for `pending` to be written.
+    let mut waiting: Vec<Sender<()>> = Vec::new();
 
     loop {
         // Block for the next command, or wake for the earlier of: flushing
@@ -287,6 +327,7 @@ fn run_loop(
                 let prev_commit = pending.as_ref().is_some_and(|p| p.2);
                 pending = Some((bands, pregain, commit || prev_commit));
             }
+            Some(Command::Settle(done)) => waiting.push(done),
             None => {}
         }
 
@@ -332,6 +373,12 @@ fn run_loop(
                         flash_due = Some(Instant::now() + delay);
                     }
                 }
+            }
+        }
+
+        if pending.is_none() {
+            for done in waiting.drain(..) {
+                let _ = done.send(());
             }
         }
 
@@ -597,6 +644,70 @@ mod tests {
             "the identical re-commit must be skipped, got {pushes:?}"
         );
         assert!(pushes[0].2, "the one write is the inline flash");
+    }
+
+    /// `settle` returns only once a throttled push has landed too.
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn settle_waits_for_every_push() {
+        let (tx, rx) = channel();
+        let status = Arc::new(Mutex::new(RuntimeStatus::default()));
+        let (mut dev, log) = MockDev::new();
+        let worker = std::thread::spawn(move || {
+            run_loop(
+                &mut dev,
+                &rx,
+                &status,
+                CommitPolicy::Debounced(FLASH_DEBOUNCE),
+            );
+        });
+        for pregain in [-1.0, -2.0] {
+            tx.send(Command::Push {
+                bands: vec![band()],
+                pregain,
+                commit: false,
+            })
+            .unwrap();
+        }
+        let (done, settled) = channel();
+        tx.send(Command::Settle(done)).unwrap();
+        settled.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(log.lock().unwrap().last().unwrap().1, -2.0);
+        drop(tx);
+        worker.join().unwrap();
+    }
+
+    /// A push that a finished connection will never write must not look sent: the
+    /// caller then leaves those bands to the device.
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn a_session_that_failed_takes_no_more_pushes() {
+        let descriptor = DetectedDevice {
+            id: "mock".into(),
+            name: "Mock".into(),
+            manufacturer: String::new(),
+            model: "Mock".into(),
+            max_filters: 1,
+            user_pregain: true,
+            commit_to_apply: false,
+            commit_delay_ms: 0,
+        };
+        let profile = HardwareProfile {
+            max_filters: 1,
+            sample_rate: 96_000.0,
+            gain_range: (-12.0, 12.0),
+            q_range: (0.1, 10.0),
+            freq_range: (20.0, 20_000.0),
+            supports_low_shelf: true,
+            supports_high_shelf: true,
+            user_pregain: true,
+            commit_to_apply: false,
+            commit_delay_ms: 0,
+        };
+        let session = HardwareSession::start_with(descriptor, profile, |_| Err("busy".into()));
+        assert!(!session.wait_ready(Duration::from_secs(5)).connected);
+        assert_eq!(session.push_live(vec![band()], 0.0), Err("busy".into()));
+        assert!(session.settle(Duration::from_secs(5)).is_err());
     }
 
     /// The exit guard clears `connected` even when the worker panics (e.g. a

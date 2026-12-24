@@ -1199,6 +1199,22 @@ describe("Editor", () => {
   });
 
   // Bugs caught: 0, False positives: 0
+  it("divides the preamp again for another device that takes the same bands", async () => {
+    vi.mocked(api.offloadSelection).mockResolvedValue([0]);
+    const { container, rerender } = renderEditor(cfg(-6, [[100, 6, 1]]), {
+      offloadActive: true,
+      offloadDevice: "one",
+    });
+    await waitFor(() => expect(container.querySelector(".status.hw")).toBeTruthy());
+    await rerender({ offloadDevice: "two" }); // also loads the preset again
+    vi.mocked(api.applyLive).mockClear();
+    vi.mocked(api.offloadSelection).mockClear();
+    await waitFor(() => expect(api.offloadSelection).toHaveBeenCalled());
+    await waitFor(() => expect(api.applyLive).toHaveBeenCalled());
+    expect(vi.mocked(api.applyLive).mock.calls[0][1]).toEqual({ pregain: -6, totalPreamp: -6 });
+  });
+
+  // Bugs caught: 0, False positives: 0
   it("marks its own re-applies, so that they never end a bypass like an edit does", async () => {
     setAutoPreamp(true);
     vi.mocked(api.applyLive).mockClear();
@@ -1207,12 +1223,12 @@ describe("Editor", () => {
       await waitFor(() => expect(bandCount(container)).toBe(1));
       await rerender({ tone: { ...FLAT_TONE, bass: 6 } });
       await waitFor(() => expect(api.applyLive).toHaveBeenCalledTimes(2)); // load, tone
-      const marks = () => vi.mocked(api.applyLive).mock.calls.map((c) => c[3] ?? false);
-      expect(marks()).toEqual([true, true]);
+      const marks = () => vi.mocked(api.applyLive).mock.calls.map((c) => c[3] ?? null);
+      expect(marks()).toEqual(["Test", "Test"]);
 
       const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
       await fireEvent.input(gain, { target: { value: "3" } });
-      await waitFor(() => expect(marks()).toEqual([true, true, false]));
+      await waitFor(() => expect(marks()).toEqual(["Test", "Test", null]));
     } finally {
       setAutoPreamp(false);
     }
@@ -1262,6 +1278,33 @@ describe("Editor", () => {
     const onA = vi.mocked(api.applyLive).mock.calls.at(-1)![0] as Config;
     expect(onA.lines.filter((l) => l.kind === "Filter").length).toBe(2);
     expect(container.querySelector(".comparing")).toBeNull();
+  });
+
+  // Bugs caught: 0, False positives: 0
+  it("plays the saved version even when Compare follows an edit at once", async () => {
+    const { container } = renderEditor(cfg(-10, [[1000, 2, 1]]));
+    await waitFor(() => expect(bandCount(container)).toBe(1));
+    const gain = container.querySelector<HTMLInputElement>(".field.gain input[type='range']")!;
+    const compare = container.querySelector(".compare-btn")!;
+    const played = () =>
+      vi
+        .mocked(api.applyLive)
+        .mock.calls.at(-1)![0]
+        .lines.flatMap((l) => (l.kind === "Filter" ? [l.value.gain] : []));
+    vi.useFakeTimers();
+    try {
+      await fireEvent.input(gain, { target: { value: "4" } });
+      await fireEvent.input(gain, { target: { value: "5" } }); // still to be written
+      await fireEvent.click(compare);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(played()).toEqual([2]);
+      // The edit that never got to play is not lost.
+      await fireEvent.click(compare);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(played()).toEqual([5]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -118,6 +118,7 @@
   // backend (the source of truth across all selection modes) and refreshed,
   // debounced, whenever the bands or the device change while offload is on.
   let hwBandIdx = $state<Set<number>>(new Set());
+  let hwBandsOn: string | undefined; // the device that is for
   $effect(() => {
     // Track the band shape so a freq/gain/Q/type/enable change re-queries.
     const sig = JSON.stringify(
@@ -127,6 +128,7 @@
     void offloadDevice;
     if (!offloadActive) {
       hwBandIdx = new Set();
+      hwBandsOn = undefined;
       return;
     }
     const cfg = buildConfig(false);
@@ -141,7 +143,10 @@
           // Bail when unchanged: reassigning a new reference re-runs everything
           // downstream, and because `apoPreamp` feeds the config this same effect
           // re-reads, that self-retriggers into a perpetual ~120 ms poll.
-          if (next.size === hwBandIdx.size && [...next].every((i) => hwBandIdx.has(i))) {
+          // Not when the device is a new one: it has only the automatic split yet.
+          const known = hwBandsOn === offloadDevice;
+          hwBandsOn = offloadDevice;
+          if (known && next.size === hwBandIdx.size && [...next].every((i) => hwBandIdx.has(i))) {
             return;
           }
           hwBandIdx = next;
@@ -472,7 +477,7 @@
     if (!hwCommitToApply || !offloadActive || loading || comparing || locked) return;
     committing = true;
     // The edit itself already went live, so this has nothing to end a bypass for.
-    api.applyLive(buildConfig(false), deviceStage, true, true).catch((e) => (err = String(e)));
+    api.applyLive(buildConfig(false), deviceStage, true, name).catch((e) => (err = String(e)));
     if (commitLock) clearTimeout(commitLock);
     commitLock = setTimeout(() => (committing = false), hwCommitDelay);
   }
@@ -693,6 +698,7 @@
     }
     comparing = on;
     if (comparing) {
+      applyThrottle.cancel(); // the last edit must not land on top of it
       const cfg = auditionConfig();
       if (cfg) api.applyLive(cfg).catch((e) => (err = String(e))); // hear the saved version
     } else {
@@ -930,11 +936,11 @@
   // — Auto Preamp or an offload split — so config.txt tracks a recomputed
   // preamp/pregain the user didn't edit. Shared by the on-load apply, the
   // offload-selection refresh, the tone-change re-apply, and App (when a bypass
-  // ends, which held all of these back), so their guards can't drift apart.
+  // ends), so their guards can't drift apart.
   export function reassertLive() {
     if (gone || loading || comparing || locked) return;
     if (!effectiveAuto && !offloadActive) return;
-    api.applyLive(buildConfig(false), deviceStage, false, true).catch((e) => (err = String(e)));
+    api.applyLive(buildConfig(false), deviceStage, false, name).catch((e) => (err = String(e)));
   }
 
   // Auto Preamp's master gain has to account for the global tone overlay, but the
@@ -1035,7 +1041,7 @@
       comparing = false;
       matchArmed = false;
       matchOff = false;
-      api.applyLive(buildConfig(false), deviceStage, false, true).catch(() => {});
+      api.applyLive(buildConfig(false), deviceStage, false, name).catch(() => {});
     }
     return {
       name,
@@ -1091,7 +1097,7 @@
       }
       // The live preamp was the matched one until now.
       if (tagIsOld || wasMatched) {
-        api.applyLive(buildConfig(false), deviceStage, false, true).catch((e) => (err = String(e)));
+        api.applyLive(buildConfig(false), deviceStage, false, name).catch((e) => (err = String(e)));
       }
     } catch (e) {
       err = String(e);
