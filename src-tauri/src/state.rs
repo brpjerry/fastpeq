@@ -1172,40 +1172,45 @@ impl AppState {
             // the sound is then never louder than both before and after, whatever
             // software does and whichever of the two is slower.
             let before = session.pregain();
-            let quieter = pregain < before;
-            // Waiting for the device on every write would hold up a drag, but the
-            // end of a bypass can.
-            let wait = quieter && bypassed;
             let push = |bands, pregain| {
-                // Some devices play only what is in their flash.
-                if commit || (wait && session.profile.commit_to_apply) {
+                // Some devices play only what is in their flash, and a bypass has
+                // emptied that.
+                if commit || (bypassed && session.profile.commit_to_apply) {
                     session.push_commit(bands, pregain)
                 } else {
                     session.push_live(bands, pregain)
                 }
             };
-            if !quieter {
-                write()?;
-            }
-            let mut there = push(split.hw, pregain).is_ok();
-            if there && quieter {
-                let written = match wait.then(|| session.settle(SETTLE_TIMEOUT)) {
-                    None | Some(Ok(true)) => write(),
-                    Some(Ok(false)) => {
-                        Err("The EQ device takes too long to answer. Still bypassed.".into())
-                    }
-                    Some(Err(_)) => {
-                        there = false;
-                        Ok(())
-                    }
-                };
-                if written.is_err() && wait {
-                    // The bypass goes on, on the device too.
-                    let _ = push(Vec::new(), before);
+            // Whether the device has everything so far. Waiting for it on every
+            // write would hold up a drag, but the end of a bypass can.
+            let arrived = || match bypassed.then(|| session.settle(SETTLE_TIMEOUT)) {
+                None | Some(Ok(true)) => Ok(true),
+                Some(Ok(false)) => {
+                    Err("The EQ device takes too long to answer. Still bypassed.".to_string())
                 }
-                written?;
+                Some(Err(_)) => Ok(false),
+            };
+            let write_after = |there: bool| {
+                if there {
+                    write()?;
+                }
+                Ok(there)
+            };
+            if pregain < before {
+                if push(split.hw, pregain).is_err() {
+                    false
+                } else {
+                    let done = arrived().and_then(write_after);
+                    if done.is_err() && bypassed {
+                        // The bypass goes on, on the device too.
+                        let _ = push(Vec::new(), before);
+                    }
+                    done?
+                }
+            } else {
+                // It may still be on its way down to `before`.
+                arrived().and_then(write_after)? && push(split.hw, pregain).is_ok()
             }
-            there
         };
         if !there {
             self.clear_hardware_session();
@@ -2169,6 +2174,51 @@ mod tests {
             state.hardware.lock().unwrap().take().unwrap().stop();
             assert_eq!(flashed(), commit_to_apply);
         }
+    }
+
+    /// The pregain is the same as before, so nothing has to wait for the device.
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn an_edit_that_ends_a_bypass_plays_on_a_device_that_needs_its_flash() {
+        let dir = TempDir::new("edit-plays");
+        let state = app(&dir, OffloadMode::FirstX);
+        let (session, pushes) = device_with(true);
+        state.engage_device(session);
+        let (edit, stage) = split_edit(&unsaved_eq(&[3.0, 4.0, 5.0]));
+        state.apply_config(&edit, stage, true, None).unwrap();
+        state.toggle_bypass().unwrap();
+        settle(&state);
+        assert!(pushes.lock().unwrap().last().unwrap().bands.is_empty());
+        state.apply_config(&edit, stage, false, None).unwrap();
+        settle(&state);
+        let last = pushes.lock().unwrap().last().cloned().unwrap();
+        assert_eq!((last.bands.len(), last.commit), (2, true));
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn a_bypass_does_not_end_on_a_pregain_that_the_device_does_not_have_yet() {
+        let dir = TempDir::new("on-its-way");
+        let state = app(&dir, OffloadMode::FirstX);
+        let ear = std::sync::Arc::new(Mutex::new(Ear::new(&state)));
+        let device = ListeningDevice(ear.clone());
+        state.engage_device(start(false, move || Ok(Box::new(device))));
+        let (edit, stage) = split_edit(&unsaved_eq(&[3.0, 4.0, 5.0]));
+        ear.lock().unwrap().busy = true;
+        state.apply_config(&edit, stage, false, None).unwrap();
+        state.toggle_bypass().unwrap();
+
+        // Louder in software, with the pregain the device was sent already.
+        let mut louder = edit.clone();
+        offload::set_master_preamp(&mut louder, 0.0);
+        assert!(state.apply_config(&louder, stage, false, None).is_err());
+        assert!(state.is_bypassed());
+        let live = || state.manager().current_config().unwrap().preamp();
+        assert_eq!(live(), Some(-1.5));
+
+        ear.lock().unwrap().busy = false;
+        state.apply_config(&louder, stage, false, None).unwrap();
+        assert_eq!(live(), Some(0.0));
     }
 
     /// Run `step` while `config.txt` can't be written.
