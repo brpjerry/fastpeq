@@ -70,6 +70,7 @@ const { be } = vi.hoisted(() => {
       this.files[to] = this.files[from];
       delete this.files[from];
       if (this.current.preset === from) this.current.preset = to;
+      else if (this.current.preset === to) this.current.preset = null;
     },
     setFolder(folder: string) {
       const name = this.current.preset;
@@ -266,6 +267,7 @@ describe.each([false, true])("with Auto Preamp %s", (auto) => {
       await edit(5);
       await click(find(".compare-btn"));
       await click(button("Bypass"));
+      expect(chip()).toBe("● bypassed");
       await click(find(".gear"));
       if (from === "the tray") {
         be.toggleBypass();
@@ -367,6 +369,22 @@ describe.each([false, true])("with Auto Preamp %s", (auto) => {
   });
 
   // Bugs caught: 0, False positives: 0
+  it("undoing a delete from Settings keeps the changes to another preset", async () => {
+    await open({ A: cfg(2, -8), B: cfg(-3, -1) });
+    await click(row("A").querySelector("[title='Delete']")!);
+    await click(row("B").querySelector(".name")!);
+    await edit(4);
+    const before = plays();
+    await click(find(".gear"));
+    await click(find(".toast-action"));
+    await click(find(".gear"));
+    expect(row("A")).toBeTruthy();
+    expect(shown()).toBe("B");
+    expect(shows()).toEqual(before);
+    expect(plays()).toEqual(before);
+  });
+
+  // Bugs caught: 0, False positives: 0
   it("a folder with another preset of the same name leaves the sound alone", async () => {
     await open({ A: cfg(2, -8) });
     be.folders.two = { A: cfg(-6, -1) };
@@ -387,13 +405,17 @@ describe.each([false, true])("with Auto Preamp %s", (auto) => {
   });
 
   // Bugs caught: 0, False positives: 0
-  it("a folder with the same preset changes nothing", async () => {
+  it.each([false, true])("a folder with the same preset (bypassed: %s)", async (bypassed) => {
     await open({ A: cfg(2, -8) });
-    be.folders.two = { A: cfg(2, -8) };
+    await edit(3);
+    await click(find(".actions .primary"));
+    be.folders.two = { ...be.files };
     await edit(5);
+    if (bypassed) await click(button("Bypass"));
     await click(find(".gear"));
     await click(button("Change folder"));
     await click(find(".gear"));
+    if (bypassed) await click(button("Bypass"));
     expect(shows().gain).toBe(5);
     expect(plays()).toEqual(shows());
     expect(chip()).toBe("● live");

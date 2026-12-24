@@ -400,10 +400,12 @@
     });
 
   // What plays stays. A preset in the new folder that only has the same name isn't
-  // the one that plays, nor the one the unsaved changes were made to.
+  // the one the unsaved changes were made to.
   async function reloadFolder() {
     await reload();
-    if (draft?.name !== active) draft = null;
+    if (!draft) return;
+    const there = await api.getPreset(draft.name).catch(() => null);
+    if (JSON.stringify(there) !== JSON.stringify(draft?.saved)) draft = null;
   }
 
   // Toggle: bypass drops the filters (keeping the preamp); toggling again
@@ -471,7 +473,7 @@
     guard(async () => {
       await api.restorePreset(name, receipt);
       if (category !== null) await api.setCategory(name, category);
-      if (shown && !editor?.unsavedConfig()) {
+      if (shown && !draft && !editor?.unsavedConfig()) {
         draft = unsaved && { ...unsaved, reloadToken: editorReloadToken };
         selected = name;
       }

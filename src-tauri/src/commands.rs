@@ -172,12 +172,14 @@ pub fn apply_live(
     commit: bool,
     reassert: bool,
 ) -> Result<(), String> {
-    let was_bypassed = state.is_bypassed();
+    let (was_bypassed, was_active) = (state.is_bypassed(), state.active());
     state.apply_config(&preset, &config, device, commit, reassert)?;
-    // The edit ended the bypass: the tray and the window must stop saying so.
-    if was_bypassed && !state.is_bypassed() {
+    let ended_bypass = was_bypassed && !state.is_bypassed();
+    if ended_bypass || state.active() != was_active {
         let _ = tray::refresh(&app);
-        tray::notify_changed(&app);
+    }
+    if ended_bypass {
+        tray::notify_changed(&app); // the window must stop saying so
     }
     Ok(())
 }

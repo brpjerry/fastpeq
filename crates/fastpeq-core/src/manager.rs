@@ -706,7 +706,7 @@ impl Manager {
     }
 
     /// Note in the live `config.txt` that its EQ is `preset`'s, or no preset's.
-    /// Nothing else in the file changes.
+    /// The EQ stays as it is, but the file gets the app's own formatting.
     pub fn stamp_live(&self, preset: Option<&str>) -> io::Result<()> {
         let live = self.current_config()?;
         if provenance::name(&live).as_deref() == preset {

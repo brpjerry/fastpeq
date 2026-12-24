@@ -276,6 +276,7 @@ fn build_inner(data_dir: &Path, presets_dir: PathBuf) -> Inner {
         active: Active::Unknown,
         last_full: None,
         live_written: false,
+        loaded: BTreeMap::new(),
     }
 }
 
@@ -339,6 +340,8 @@ struct Inner {
     /// Whether this run has written the live EQ. Until then `config.txt` may hold
     /// just the software remainder an earlier run left there.
     live_written: bool,
+    /// Presets as last read or saved, for when their folder is moved away.
+    loaded: BTreeMap<String, Config>,
 }
 
 impl Inner {
@@ -620,40 +623,42 @@ impl AppState {
     }
 
     /// Persist the presets-dir choice (`None` = the default) and rebuild the
-    /// manager on it. Persist-first, like [`set_offload_mode`](Self::set_offload_mode):
-    /// a failed settings write leaves the running state untouched.
+    /// manager on it. Should anything fail, the current folder stays.
     fn update_presets_dir(&self, dir: Option<PathBuf>) -> Result<(), String> {
+        let path = dir.clone().unwrap_or_else(|| self.default_presets_dir());
+        let (before, after) = (self.manager(), PresetStore::new(&path));
+        let loaded = self.inner.lock().unwrap().loaded.clone();
+        // A preset there that only has the name of the one that plays doesn't play.
+        self.restamp(|playing| {
+            playing.filter(|name| match after.load(name) {
+                Ok(preset) => {
+                    let was = before.load_preset(name).ok();
+                    was.as_ref().or(loaded.get(name)) == Some(&preset)
+                }
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            })
+        })?;
         update_settings(&self.data_dir, |settings| {
             settings.presets_dir = dir.as_ref().map(|d| d.to_string_lossy().into_owned());
         })?;
-        let dir = dir.unwrap_or_else(|| self.default_presets_dir());
-        let before = self.manager();
-        {
-            let mut inner = self.inner.lock().unwrap();
-            // A new folder doesn't change what is playing (or bypassed), so what we
-            // know about that carries over.
-            *inner = Inner {
-                bypassed: inner.bypassed,
-                restore: inner.restore.take(),
-                last_full: inner.last_full.take(),
-                live_written: inner.live_written,
-                ..build_inner(&self.data_dir, dir)
-            };
-        }
-        // A preset there that only has the name of the one that plays doesn't play.
-        let after = self.manager();
-        self.restamp(|playing| {
-            playing.filter(|name| {
-                after.load_preset(name).map_or(true, |preset| {
-                    before.load_preset(name).is_ok_and(|was| was == preset)
-                })
-            })
-        })
+        let mut inner = self.inner.lock().unwrap();
+        // A new folder doesn't change what is playing (or bypassed), so what we
+        // know about that carries over.
+        *inner = Inner {
+            bypassed: inner.bypassed,
+            restore: inner.restore.take(),
+            last_full: inner.last_full.take(),
+            live_written: inner.live_written,
+            ..build_inner(&self.data_dir, path)
+        };
+        Ok(())
     }
 
     /// Change which preset the EQ that plays is said to be from, wherever that is
     /// noted: in `config.txt`, and in what a device or a bypass has us keep aside.
+    /// If `config.txt` can't be written, nothing changes.
     fn restamp(&self, change: impl Fn(Option<String>) -> Option<String>) -> Result<(), String> {
+        self.invalidate_active();
         let manager = self.manager();
         let live = manager.current_config().map_err(|e| e.to_string())?;
         manager
@@ -669,7 +674,6 @@ impl AppState {
                 None => provenance::strip(&full.config),
             };
         }
-        inner.active = Active::Unknown;
         Ok(())
     }
 
@@ -767,7 +771,7 @@ impl AppState {
 
     pub fn apply(&self, name: &str) -> Result<(), String> {
         let manager = self.manager();
-        let config = manager.load_preset(name).map_err(|e| e.to_string())?;
+        let config = self.load_config(name)?;
         // Offload the first X bands to hardware if active; otherwise full software.
         // Preset apply has no sliders → automatic pregain.
         let offloaded = self.offload_apply(&config, Some(name), true, None)?;
@@ -864,7 +868,9 @@ impl AppState {
             None => manager.capture_current(name),
         }
         .map_err(|e| e.to_string())?;
-        self.restamp(|_| Some(name.to_string()))
+        // It is saved, so this is no failure: the preset just doesn't show as playing.
+        let _ = self.restamp(|_| Some(name.to_string()));
+        Ok(())
     }
 
     /// Delete a preset. Returns the undo handles for the frontend's toast, which
@@ -882,12 +888,15 @@ impl AppState {
         self.manager()
             .rename_preset(from, to)
             .map_err(|e| e.to_string())?;
-        self.restamp(|playing| match playing {
+        let _ = self.load_config(to); // so that `loaded` has the new name
+        // It is renamed, so this is no failure: the preset just doesn't show as playing.
+        let _ = self.restamp(|playing| match playing {
             Some(name) if name == from => Some(to.to_string()),
             // What plays is of a deleted preset, whose name this one has now.
             Some(name) if name == to => None,
             playing => playing,
-        })
+        });
+        Ok(())
     }
 
     /// Undo a preset delete: its exact file and its variants come back.
@@ -940,7 +949,13 @@ impl AppState {
 
     /// Load a preset as a structured config (for the parametric editor).
     pub fn load_config(&self, name: &str) -> Result<Config, String> {
-        self.manager().load_preset(name).map_err(|e| e.to_string())
+        let config = self
+            .manager()
+            .load_preset(name)
+            .map_err(|e| e.to_string())?;
+        let mut inner = self.inner.lock().unwrap();
+        inner.loaded.insert(name.to_string(), config.clone());
+        Ok(config)
     }
 
     /// Save a structured config back to a preset.
@@ -948,6 +963,7 @@ impl AppState {
         self.manager()
             .save_preset(name, config)
             .map_err(|e| e.to_string())?;
+        let _ = self.load_config(name); // so that `loaded` has the new content
         self.invalidate_active(); // the saved preset may now match the live config
         Ok(())
     }
@@ -1003,7 +1019,10 @@ impl AppState {
         inner.wrote_live(offloaded.then_some(full));
         inner.bypassed = false; // a live edit writes real filters
         inner.restore = None;
-        inner.active = Active::Unknown; // unsaved edits may match no preset
+        // Looked up once, not at every step of a drag.
+        if !matches!(&inner.active, Active::Known(Some(name)) if name == preset) {
+            inner.active = Active::Unknown;
+        }
         Ok(())
     }
 
@@ -2554,6 +2573,59 @@ mod tests {
 
     // Bugs caught: 0, False positives: 0
     #[test]
+    fn a_moved_folder_has_the_same_presets() {
+        for (another, active) in [(None, Some("Sennheiser")), (Some(7.0), None)] {
+            with_an_edit_playing("moved", |state, dir| {
+                state.save_config("HD 600", &unsaved_eq(&[1.5])).unwrap();
+                state.rename("HD 600", "Sennheiser").unwrap();
+                let before = plays(state);
+                let moved = dir.0.join("moved");
+                std::fs::rename(state.presets_dir(), &moved).unwrap();
+                if let Some(gain) = another {
+                    PresetStore::new(&moved)
+                        .save("Sennheiser", &unsaved_eq(&[gain]))
+                        .unwrap();
+                }
+                state.set_presets_dir(&moved.to_string_lossy()).unwrap();
+                assert_eq!(plays(state), before);
+                assert_eq!(playing(state).as_deref(), active);
+            });
+        }
+    }
+
+    // A directory in a file's place stands in for a locked file in the next two.
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn an_unreadable_preset_in_a_new_folder_is_not_taken_for_the_one_that_plays() {
+        with_an_edit_playing("unreadable", |state, dir| {
+            let folder = dir.0.join("new");
+            std::fs::create_dir_all(folder.join("HD 600.txt")).unwrap();
+            state.set_presets_dir(&folder.to_string_lossy()).unwrap();
+            assert_eq!(playing(state), None);
+        });
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
+    fn a_locked_config_neither_undoes_a_rename_nor_half_changes_the_folder() {
+        with_an_edit_playing("locked", |state, dir| {
+            let config = state.manager().install().config_file();
+            std::fs::remove_file(&config).unwrap();
+            std::fs::create_dir(&config).unwrap();
+
+            state.rename("HD 600", "Sennheiser").unwrap();
+            assert_eq!(state.list_presets().unwrap(), ["Sennheiser"]);
+            let folder = state.presets_dir();
+            let new = dir.0.join("new").to_string_lossy().into_owned();
+            assert!(state.set_presets_dir(&new).is_err());
+            assert_eq!(state.presets_dir(), folder);
+            assert_eq!(state.list_presets().unwrap(), ["Sennheiser"]);
+        });
+    }
+
+    // Bugs caught: 0, False positives: 0
+    #[test]
     fn only_an_edit_makes_the_preset_in_the_editor_the_one_that_plays() {
         with_an_edit_playing("shown", |state, _| {
             state.save_config("Shown", &unsaved_eq(&[8.0])).unwrap();
@@ -2567,6 +2639,7 @@ mod tests {
                 .unwrap();
             assert!(!state.is_bypassed());
             assert_eq!(plays(state), provenance::strip(&unsaved_eq(&[8.5])));
+            assert_eq!(state.active().as_deref(), Some("Shown")); // for the tray
             assert_eq!(playing(state).as_deref(), Some("Shown"));
         });
     }

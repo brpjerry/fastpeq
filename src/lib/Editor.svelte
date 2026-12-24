@@ -6,6 +6,8 @@
     /** The preset they belong to, and the load of it they were made on. */
     name: string;
     reloadToken: number;
+    /** That preset without them. */
+    saved: Config | null;
     history: SavedHistory;
     nextId: number;
     hadPreamp: boolean;
@@ -1097,6 +1099,7 @@
     return {
       name,
       reloadToken,
+      saved: $state.snapshot(savedConfig),
       history: hist.take(snapState()),
       nextId,
       hadPreamp,
@@ -1206,16 +1209,16 @@
     class="live"
     class:error={failed}
     class:apo-off={apoBroken && !failed}
-    class:comparing={comparing && !failed && !apoBroken && !idle}
-    class:bypassed={(idle || (bypassed && !comparing)) && !failed && !apoBroken}
+    class:comparing={comparing && !bypassed && !failed && !apoBroken && !idle}
+    class:bypassed={(idle || bypassed) && !failed && !apoBroken}
     title={apoBroken && !failed
       ? apoTitle
       : idle
         ? "Another EQ is playing — click the preset in the list to play this one, or edit it here"
-        : comparing
-          ? "Hearing the saved version — toggle Compare off to return to your edit"
-          : bypassed
-            ? "Filters are bypassed — preamp kept, EQ off"
+        : bypassed
+          ? "Filters are bypassed — preamp kept, EQ off"
+          : comparing
+            ? "Hearing the saved version — toggle Compare off to return to your edit"
             : "Changes apply to Equalizer APO instantly"}
   >
     {failed
@@ -1224,10 +1227,10 @@
         ? apoLabel
         : idle
           ? "○ not playing"
-          : comparing
-            ? "● saved"
-            : bypassed
-              ? "● bypassed"
+          : bypassed
+            ? "● bypassed"
+            : comparing
+              ? "● saved"
               : "● live"}
   </span>
   {#if clipping}
