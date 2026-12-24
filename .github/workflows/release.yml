@@ -1,8 +1,9 @@
 name: Release
 
 # Validates tag/version alignment, gates on CI, builds the Windows installers
-# (.exe NSIS + .msi), uploads them with a unified SHA256SUMS, and creates a
-# verified *draft* GitHub Release for manual review before going live.
+# (.exe NSIS + .msi), checks that they install, upgrade the latest published
+# release and can be removed, uploads them with a unified SHA256SUMS, and creates
+# a verified *draft* GitHub Release for manual review before going live.
 on:
   push:
     tags:
@@ -100,9 +101,35 @@ jobs:
           retention-days: 14
           path: release-windows/
 
-  publish:
+  # On a runner of its own: the files to be published, on a machine that has
+  # nothing of the build.
+  installers:
     needs: [preflight, package]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.package.result == 'success' }}
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.preflight.outputs.commit }}
+          persist-credentials: false
+
+      - name: Download installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-windows
+          path: release-windows
+
+      - name: Install, upgrade and remove
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: scripts/check-installers.ps1 -Installers release-windows -Version $env:VERSION
+
+  publish:
+    needs: [preflight, package, installers]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.package.result == 'success' && needs.installers.result == 'success' }}
     permissions:
       contents: write
     uses: brpjerry/workflows/.github/workflows/release-publish.yml@6988ee9056ebf0b152e20ad6b1327476c2768080
